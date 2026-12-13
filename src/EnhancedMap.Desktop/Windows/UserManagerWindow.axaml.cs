@@ -87,10 +87,8 @@ namespace EnhancedMap.Desktop.Windows
 
             SendCommand("listusers");
 
-            // Only server admins may enumerate rooms; sending it without the privilege
-            // would make the server drop the session.
-            if (NetworkManager.SocketClient.AccessLevel >= AccessLevel.ServerAdmin)
-                SendCommand("listrooms");
+            // Room admins only receive their own room, which is all they can manage anyway.
+            SendCommand("listrooms");
         }
 
         private void OnServerResponse(object sender, ResponseServerEntry e)
@@ -161,6 +159,10 @@ namespace EnhancedMap.Desktop.Windows
             }
 
             if (message == RoomsEnd)
+                return;
+
+            // Room Manager member lists are not ours to display.
+            if (message.StartsWith("LSTRMU|", StringComparison.Ordinal) || message == "LSTRMU_END")
                 return;
 
             AppendOutput(message);

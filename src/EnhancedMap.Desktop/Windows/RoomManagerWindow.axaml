@@ -1,0 +1,91 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        x:Class="EnhancedMap.Desktop.Windows.RoomManagerWindow"
+        Width="900" Height="640"
+        MinWidth="720" MinHeight="460"
+        WindowStartupLocation="CenterOwner"
+        ShowInTaskbar="False"
+        Title="Room Manager">
+  <DockPanel Margin="12">
+    <Border DockPanel.Dock="Top" Padding="12,8" Margin="0,0,0,10" CornerRadius="8"
+            Background="{DynamicResource SurfaceBrush}" BorderBrush="{DynamicResource FieldBorderBrush}" BorderThickness="1">
+      <Grid ColumnDefinitions="Auto,*,Auto">
+        <Border Grid.Column="0" Width="4" Height="18" CornerRadius="2" Background="{DynamicResource AccentBrush}" VerticalAlignment="Center" />
+        <TextBlock Grid.Column="1" Text="Enhanced Map — Room Manager" FontSize="18" FontWeight="Bold" VerticalAlignment="Center" Margin="10,0,0,0" />
+        <TextBlock Grid.Column="2" Name="RoleText" VerticalAlignment="Center" Foreground="{DynamicResource MutedTextBrush}" />
+      </Grid>
+    </Border>
+
+    <StackPanel DockPanel.Dock="Bottom" Orientation="Horizontal" HorizontalAlignment="Right" Spacing="8" Margin="0,10,0,0">
+      <Button Content="Close" Width="90" Click="OnCloseClick" />
+    </StackPanel>
+
+    <Grid RowDefinitions="*,140" RowSpacing="10">
+      <Grid Grid.Row="0" ColumnDefinitions="*,360" ColumnSpacing="10">
+        <DockPanel Grid.Column="0">
+          <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Spacing="8" Margin="0,0,0,8">
+            <Button Name="RefreshButton" Content="Refresh" Click="OnRefreshClick" />
+            <Button Name="NewButton" Content="New room" Click="OnNewClick" />
+            <TextBlock Name="StatusText" VerticalAlignment="Center" Foreground="{DynamicResource MutedTextBrush}" />
+          </StackPanel>
+          <Border CornerRadius="8" Background="{DynamicResource FieldBrush}"
+                  BorderBrush="{DynamicResource FieldBorderBrush}" BorderThickness="1">
+            <ListBox Name="RoomList" SelectionChanged="OnSelectionChanged" />
+          </Border>
+        </DockPanel>
+
+        <Border Grid.Column="1" CornerRadius="8" Background="{DynamicResource SurfaceBrush}"
+                BorderBrush="{DynamicResource FieldBorderBrush}" BorderThickness="1" Padding="12">
+          <ScrollViewer VerticalScrollBarVisibility="Auto">
+            <StackPanel Spacing="8">
+              <TextBlock Name="FormTitle" Text="New room" FontSize="16" FontWeight="Bold"
+                         Foreground="{DynamicResource AccentBrush}" />
+              <TextBlock Name="AccessNote" TextWrapping="Wrap" FontSize="12"
+                         Foreground="{DynamicResource MutedTextBrush}" />
+
+              <TextBlock Text="Room name" Foreground="{DynamicResource MutedTextBrush}" />
+              <TextBox Name="RoomNameBox" />
+
+              <TextBlock Name="PasswordLabel" Text="Room password" Foreground="{DynamicResource MutedTextBrush}" />
+              <TextBox Name="PasswordBox" PasswordChar="*" />
+              <StackPanel Name="PasswordButtons" Orientation="Horizontal" Spacing="6">
+                <Button Name="ShowPasswordButton" Content="Show" Click="OnShowPasswordClick" />
+                <Button Name="SetPasswordButton" Classes="accent" Content="Set password" Click="OnSetPasswordClick" />
+              </StackPanel>
+
+              <Button Name="AddButton" Classes="accent" Content="Add room" Click="OnAddClick" HorizontalAlignment="Stretch" />
+
+              <Border Name="ActionsSeparator" Height="1" Background="{DynamicResource FieldBorderBrush}" Margin="0,4" />
+
+              <StackPanel Name="ActionsPanel" Spacing="6">
+                <Button Name="RemoveButton" Content="Delete room" Click="OnRemoveClick" HorizontalAlignment="Stretch" />
+              </StackPanel>
+
+              <TextBlock Name="MembersLabel" Text="Members" FontWeight="SemiBold"
+                         Foreground="{DynamicResource MutedTextBrush}" />
+              <Border Name="MembersBorder" CornerRadius="6" Background="{DynamicResource FieldBrush}"
+                      BorderBrush="{DynamicResource FieldBorderBrush}" BorderThickness="1">
+                <ListBox Name="MemberList" Height="150" />
+              </Border>
+            </StackPanel>
+          </ScrollViewer>
+        </Border>
+      </Grid>
+
+      <Border Grid.Row="1" CornerRadius="8" Background="{DynamicResource FieldBrush}"
+              BorderBrush="{DynamicResource FieldBorderBrush}" BorderThickness="1" Padding="8">
+        <DockPanel>
+          <Grid DockPanel.Dock="Top" ColumnDefinitions="*,Auto" Margin="2,0,2,6">
+            <TextBlock Text="Server response" FontSize="12" FontWeight="SemiBold"
+                       Foreground="{DynamicResource MutedTextBrush}" VerticalAlignment="Center" />
+            <Button Grid.Column="1" Content="Clear" Padding="10,3" Click="OnClearOutputClick" />
+          </Grid>
+          <TextBox Name="OutputBox" IsReadOnly="True" AcceptsReturn="True" TextWrapping="NoWrap"
+                   Background="Transparent" BorderThickness="0"
+                   ScrollViewer.VerticalScrollBarVisibility="Auto"
+                   ScrollViewer.HorizontalScrollBarVisibility="Auto" />
+        </DockPanel>
+      </Border>
+    </Grid>
+  </DockPanel>
+</Window>

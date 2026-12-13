@@ -31,12 +31,13 @@ namespace EnhancedMapServerNetCore.Managers
             { "allusersinroom", new Tuple<ACCOUNT_LEVEL, Action<User, string[]>>(ACCOUNT_LEVEL.ROOM_ADMIN, AllUsersInRoom)},
             { "allusers", new Tuple<ACCOUNT_LEVEL, Action<User, string[]>>(ACCOUNT_LEVEL.SERVER_ADMIN, AllUsers)},
             { "listusers", new Tuple<ACCOUNT_LEVEL, Action<User, string[]>>(ACCOUNT_LEVEL.ROOM_ADMIN, ListUsers)},
-            { "listrooms", new Tuple<ACCOUNT_LEVEL, Action<User, string[]>>(ACCOUNT_LEVEL.SERVER_ADMIN, ListRooms)},
+            { "listrooms", new Tuple<ACCOUNT_LEVEL, Action<User, string[]>>(ACCOUNT_LEVEL.ROOM_ADMIN, ListRooms)},
+            { "listroomusers", new Tuple<ACCOUNT_LEVEL, Action<User, string[]>>(ACCOUNT_LEVEL.ROOM_ADMIN, ListRoomUsers)},
             { "statistics", new Tuple<ACCOUNT_LEVEL, Action<User, string[]>>(ACCOUNT_LEVEL.SERVER_ADMIN, Statistics)},
             { "setprivileges", new Tuple<ACCOUNT_LEVEL, Action<User, string[]>>(ACCOUNT_LEVEL.SERVER_ADMIN, SetPrivileges)},
             { "setloginsys", new Tuple<ACCOUNT_LEVEL, Action<User, string[]>>(ACCOUNT_LEVEL.SERVER_ADMIN, SetLoginSystem)},
-            { "setroompassword", new Tuple<ACCOUNT_LEVEL, Action<User, string[]>>(ACCOUNT_LEVEL.SERVER_ADMIN, SetRoomPassword)},
-            { "getroompassword", new Tuple<ACCOUNT_LEVEL, Action<User, string[]>>(ACCOUNT_LEVEL.SERVER_ADMIN, GetRoomPassword)},
+            { "setroompassword", new Tuple<ACCOUNT_LEVEL, Action<User, string[]>>(ACCOUNT_LEVEL.ROOM_ADMIN, SetRoomPassword)},
+            { "getroompassword", new Tuple<ACCOUNT_LEVEL, Action<User, string[]>>(ACCOUNT_LEVEL.ROOM_ADMIN, GetRoomPassword)},
             { "allrooms", new Tuple<ACCOUNT_LEVEL, Action<User, string[]>>(ACCOUNT_LEVEL.SERVER_ADMIN, AllRooms)},
             { "getport", new Tuple<ACCOUNT_LEVEL, Action<User, string[]>>(ACCOUNT_LEVEL.SERVER_ADMIN, GetPort)},
             { "setkicktime", new Tuple<ACCOUNT_LEVEL, Action<User, string[]>>(ACCOUNT_LEVEL.SERVER_ADMIN, SetKickTime)},
@@ -546,15 +547,38 @@ namespace EnhancedMapServerNetCore.Managers
 
         private static void AllUsersInRoom(User user, params string[] args)
         {
-            if (user == null && args.Length == 0)
+            string room = ResolveRoomScope(user, args);
+            if (room == null)
                 return;
-
-            string room = args.Length == 0 ? user?.Room.Name : args[0];
 
             var list = AccountManager.Accounts.Where(s => s.Room != null && s.Room.Name == room).ToList();
 
             foreach (var s in list)
                 SendTo(user, $"{s.Name} - {s.AccountLevel}");
+        }
+
+        /// <summary>
+        ///     Resolves which room a room-scoped command may act on. Server admins and the
+        ///     console may name any room; room admins are restricted to their own room.
+        ///     Returns <c>null</c> when the request was already rejected.
+        /// </summary>
+        private static string ResolveRoomScope(User user, string[] args)
+        {
+            if (user == null)
+                return args.Length == 0 ? null : args[0];
+
+            string myRoom = user.Account.Room?.Name;
+
+            if (user.Account.AccountLevel >= ACCOUNT_LEVEL.SERVER_ADMIN)
+                return args.Length == 0 ? myRoom : args[0];
+
+            if (args.Length > 0 && !string.Equals(args[0], myRoom, StringComparison.Ordinal))
+            {
+                SendTo(user, "You haven't right privileges.");
+                return null;
+            }
+
+            return myRoom;
         }
 
         private static void AllUsers(User user, params string[] args)
@@ -589,14 +613,48 @@ namespace EnhancedMapServerNetCore.Managers
 
         /// <summary>
         ///     Sends a machine-readable list of rooms. Each room is a single line in the form
-        ///     <c>LSTROM|name</c>, terminated by <c>LSTROM_END</c>.
+        ///     <c>LSTROM|name|accounts|online|hasPassword</c>, terminated by <c>LSTROM_END</c>.
+        ///     Room admins only receive their own room.
         /// </summary>
         private static void ListRooms(User user, params string[] args)
         {
+            bool serverAdmin = user == null || user.Account.AccountLevel >= ACCOUNT_LEVEL.SERVER_ADMIN;
+            string myRoom = user?.Account?.Room?.Name;
+
             foreach (Room room in RoomManager.Rooms)
-                SendTo(user, $"LSTROM|{room.Name}");
+            {
+                if (!serverAdmin && room.Name != myRoom)
+                    continue;
+
+                int accounts = AccountManager.Accounts.Count(a => a.Room != null && a.Room.Name == room.Name);
+                bool hasPassword = !string.IsNullOrEmpty(room.Password);
+                SendTo(user, $"LSTROM|{room.Name}|{accounts}|{room.Users.Count}|{hasPassword}");
+            }
 
             SendTo(user, "LSTROM_END");
+        }
+
+        /// <summary>
+        ///     Sends a machine-readable list of the accounts assigned to a room. Each account is
+        ///     a single line in the form <c>LSTRMU|name|level|banned|online</c>, terminated by
+        ///     <c>LSTRMU_END</c>. Room admins may only list their own room.
+        /// </summary>
+        private static void ListRoomUsers(User user, params string[] args)
+        {
+            string room = ResolveRoomScope(user, args);
+            if (room == null)
+                return;
+
+            foreach (Account account in AccountManager.Accounts)
+            {
+                if (account.Room == null || account.Room.Name != room)
+                    continue;
+
+                User online = UserManager.Get(account.Name);
+                SendTo(user, $"LSTRMU|{account.Name}|{(int) account.AccountLevel}|{account.IsBanned}|{online != null}");
+            }
+
+            SendTo(user, "LSTRMU_END");
         }
 
         private static void Statistics(User user, params string[] args)
@@ -640,6 +698,18 @@ namespace EnhancedMapServerNetCore.Managers
                 SendTo(user, "Something wrong...");
         }
 
+        /// <summary>
+        ///     Server admins can manage any room; room admins can only manage their own room.
+        ///     A null user is the trusted server console.
+        /// </summary>
+        private static bool CanManageRoom(User user, Room room)
+        {
+            if (user == null || user.Account.AccountLevel >= ACCOUNT_LEVEL.SERVER_ADMIN)
+                return true;
+
+            return user.Account.Room != null && user.Account.Room.Guid == room.Guid;
+        }
+
         private static void SetRoomPassword(User user, params string[] args)
         {
             if (args.Length < 2 || SettingsManager.Configuration.CredentialsSystem == CREDENTIAL_SYSTEM.USERNAME_AND_ID)
@@ -652,13 +722,15 @@ namespace EnhancedMapServerNetCore.Managers
                 SendTo(user, "Null name.");
             else if (string.IsNullOrEmpty(password))
                 SendTo(user, "Null password.");
-            else if (RoomManager.Rooms.Any(s => s.Password == password))
-                SendTo(user, $"Password '{password}' already setted for another room. Please insert a different password.");
             else
             {
                 Room room = RoomManager.Get(name);
                 if (room == null)
                     SendTo(user, "Room not exists.");
+                else if (!CanManageRoom(user, room))
+                    SendTo(user, "You haven't right privileges.");
+                else if (RoomManager.Rooms.Any(s => s != room && s.Password == password))
+                    SendTo(user, $"Password '{password}' already setted for another room. Please insert a different password.");
                 else
                 {
                     room.Password = password;
@@ -675,6 +747,8 @@ namespace EnhancedMapServerNetCore.Managers
             Room room = RoomManager.Get(args[0]);
             if (room == null)
                 SendTo(user, "Room not exists.");
+            else if (!CanManageRoom(user, room))
+                SendTo(user, "You haven't right privileges.");
             else
                 SendTo(user, string.IsNullOrEmpty(room.Password) ? "Password not exists for this room" : "Password: " + room.Password);
         }

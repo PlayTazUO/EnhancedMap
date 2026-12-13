@@ -189,7 +189,7 @@ namespace EnhancedMapServerNetCore.Managers
 
             session.IsAccepted = true;
 
-            session.Send(new PLoginResponse(account.AccountLevel, account.Name));
+            session.Send(new PLoginResponse(account.AccountLevel, account.Name, account.Room.Name));
             User user = UserManager.Get(session.Guid);
             user.SendToUsersInRoom(new PUserConnection(username, true));
             user.RequestSharedLabels();

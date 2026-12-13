@@ -29,6 +29,7 @@
       <MenuItem Header="_Settings" Click="OnSettingsClick" />
       <MenuItem Header="_Chat" Click="OnChatClick" />
       <MenuItem Header="User _Manager" Name="UserManagerMenuItem" IsVisible="False" Click="OnUserManagerClick" />
+      <MenuItem Header="_Room Manager" Name="RoomManagerMenuItem" IsVisible="False" Click="OnRoomManagerClick" />
       <MenuItem Header="_Help">
         <MenuItem Header="_About" Click="OnAboutClick" />
       </MenuItem>
@@ -36,7 +37,10 @@
 
     <Border DockPanel.Dock="Bottom" Background="#1A1A1A" Padding="6,3">
       <Grid ColumnDefinitions="Auto,*,Auto">
-        <TextBlock Grid.Column="0" Name="StatusText" Foreground="#DDDDDD" Text="Offline" />
+        <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="12">
+          <TextBlock Name="StatusText" Foreground="#DDDDDD" Text="Offline" />
+          <TextBlock Name="RoomText" Foreground="#DDDDDD" />
+        </StackPanel>
         <TextBlock Grid.Column="2" Name="CoordsText" Foreground="#DDDDDD" Text="(0, 0)" />
       </Grid>
     </Border>

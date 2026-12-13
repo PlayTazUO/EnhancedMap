@@ -792,7 +792,7 @@ namespace EnhancedMap.Desktop.Windows
             new ServerCommand
             {
                 Name = "allusersinroom", Category = "Rooms", Required = AccessLevel.RoomAdmin,
-                Description = "List the accounts in a room.",
+                Description = "List the accounts in a room (room admins: your own room only).",
                 Usage = "allusersinroom [room name]  (blank = your own room)",
                 Args = new[] {new ServerArg {Label = "Room name", Watermark = "optional - defaults to your room"}}
             },
@@ -804,14 +804,20 @@ namespace EnhancedMap.Desktop.Windows
             },
             new ServerCommand
             {
-                Name = "listrooms", Category = "Rooms", Required = AccessLevel.ServerAdmin,
-                Description = "Machine-readable room list used by the User Manager.",
+                Name = "listrooms", Category = "Rooms", Required = AccessLevel.RoomAdmin,
+                Description = "Machine-readable room list used by the Room Manager.",
                 Usage = "listrooms"
             },
             new ServerCommand
             {
-                Name = "setroompassword", Category = "Rooms", Required = AccessLevel.ServerAdmin,
-                Description = "Set a room's password (only when the login system is password-only).",
+                Name = "listroomusers", Category = "Rooms", Required = AccessLevel.RoomAdmin,
+                Description = "Machine-readable member list used by the Room Manager.",
+                Usage = "listroomusers [room name]  (blank = your own room)"
+            },
+            new ServerCommand
+            {
+                Name = "setroompassword", Category = "Rooms", Required = AccessLevel.RoomAdmin,
+                Description = "Set a room's password (room admins: your own room only).",
                 Usage = "setroompassword <room name> <password>",
                 Args = new[]
                 {
@@ -821,8 +827,8 @@ namespace EnhancedMap.Desktop.Windows
             },
             new ServerCommand
             {
-                Name = "getroompassword", Category = "Rooms", Required = AccessLevel.ServerAdmin,
-                Description = "Show a room's password (only when the login system is password-only).",
+                Name = "getroompassword", Category = "Rooms", Required = AccessLevel.RoomAdmin,
+                Description = "Show a room's password (room admins: your own room only).",
                 Usage = "getroompassword <room name>",
                 Args = new[] {new ServerArg {Label = "Room name", Required = true}}
             },
@@ -880,9 +886,49 @@ namespace EnhancedMap.Desktop.Windows
 
         private void BuildServerCommTab()
         {
+            SocketClient.Connected += (s, e) => Dispatcher.UIThread.Post(() =>
+            {
+                RebuildServerCommandList();
+                UpdateSendState();
+            });
+            SocketClient.Disconnected += (s, e) => Dispatcher.UIThread.Post(() =>
+            {
+                RebuildServerCommandList();
+                UpdateSendState();
+            });
+            SocketClient.Waiting += (s, e) => Dispatcher.UIThread.Post(UpdateSendState);
+
+            EventSink.ServerResponseMessageEvent += (s, e) => Dispatcher.UIThread.Post(() => AppendServerOutput(e.Message));
+
+            RebuildServerCommandList();
+            UpdateSendState();
+        }
+
+        /// <summary>
+        ///     Rebuilds the command list so it only contains commands the connected user may run.
+        ///     While offline every command is listed as a reference; a normal user sees none.
+        /// </summary>
+        private void RebuildServerCommandList()
+        {
+            AccessLevel mine = NetworkManager.SocketClient.IsConnected
+                ? NetworkManager.SocketClient.AccessLevel
+                : AccessLevel.ServerAdmin;
+
+            ServerCommand previous = _selectedServerCommand;
             string category = null;
+            ServerCommand first = null;
+
+            ServerCommandListPanel.Children.Clear();
+            _serverCommandButtons.Clear();
+
             foreach (ServerCommand cmd in ServerCommands)
             {
+                if (mine < cmd.Required)
+                    continue;
+
+                if (first == null)
+                    first = cmd;
+
                 if (cmd.Category != category)
                 {
                     category = cmd.Category;
@@ -904,16 +950,23 @@ namespace EnhancedMap.Desktop.Windows
                 ServerCommandListPanel.Children.Add(button);
             }
 
-            SocketClient.Connected += (s, e) => Dispatcher.UIThread.Post(UpdateSendState);
-            SocketClient.Disconnected += (s, e) => Dispatcher.UIThread.Post(UpdateSendState);
-            SocketClient.Waiting += (s, e) => Dispatcher.UIThread.Post(UpdateSendState);
+            if (previous != null && _serverCommandButtons.ContainsKey(previous.Name))
+                SelectServerCommand(previous);
+            else if (first != null)
+                SelectServerCommand(first);
+            else
+                ClearServerCommandSelection();
+        }
 
-            EventSink.ServerResponseMessageEvent += (s, e) => Dispatcher.UIThread.Post(() => AppendServerOutput(e.Message));
-
-            if (ServerCommands.Length > 0)
-                SelectServerCommand(ServerCommands[0]);
-
-            UpdateSendState();
+        private void ClearServerCommandSelection()
+        {
+            _selectedServerCommand = null;
+            ServerCommandTitle.Text = string.Empty;
+            ServerCommandDescription.Text = "No commands are available for your access level.";
+            ServerCommandUsage.IsVisible = false;
+            ServerCommandUsage.Text = string.Empty;
+            ServerArgsPanel.Children.Clear();
+            _serverArgFields.Clear();
         }
 
         private void SelectServerCommand(ServerCommand cmd)

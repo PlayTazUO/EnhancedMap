@@ -46,6 +46,12 @@ namespace EnhancedMap.Core.Network
         public AccessLevel AccessLevel { get; internal set; }
         public Protocol Protocol { get; internal set; }
 
+        /// <summary>
+        ///     The room the server actually assigned this account to. Empty until the login
+        ///     response arrives; may differ from the room name the user typed in settings.
+        /// </summary>
+        public string Room { get; internal set; }
+
         public ConnectionStatus Status { get; internal set; }
         public uint TotalIn { get; private set; }
         public uint TotalOut { get; private set; }
@@ -79,6 +85,7 @@ namespace EnhancedMap.Core.Network
             CanSend = false;
             AccessLevel = AccessLevel.Normal;
             Protocol = Protocol.Unknown;
+            Room = string.Empty;
             IsRunning = true;
             _lastSend = DateTime.Now;
 
@@ -322,6 +329,7 @@ namespace EnhancedMap.Core.Network
 
             Protocol = Protocol.Unknown;
             AccessLevel = AccessLevel.Normal;
+            Room = string.Empty;
             ReceivedPackets = false;
 
             if (_dataBuffer != null)

@@ -153,8 +153,14 @@ namespace EnhancedMap.Core.Network
             {
                 NetworkManager.SocketClient.AccessLevel = (AccessLevel) p.ReadByte();
                 string username = p.ReadASCII(p.ReadByte());
+                Protocol protocol = (Protocol) p.ReadByte();
 
-                if (NetworkManager.SocketClient.Protocol != (Protocol) p.ReadByte())
+                // Newer servers append the room the account is actually assigned to. Older
+                // servers stop after the protocol byte, so treat it as optional.
+                if (p.Position < p.Length)
+                    NetworkManager.SocketClient.Room = p.ReadASCII(p.ReadByte());
+
+                if (NetworkManager.SocketClient.Protocol != protocol)
                 {
                     UOClientManager.SysMessage("[Login] Wrong protocol. Update your map!", 83);
                     NetworkManager.Disconnect(false);

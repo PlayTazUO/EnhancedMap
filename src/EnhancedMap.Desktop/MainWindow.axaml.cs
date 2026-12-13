@@ -70,6 +70,7 @@ namespace EnhancedMap.Desktop
         public CoordsConverterWindow CoordsConverterWindow { get; private set; }
         public SharedLabelWindow SharedLabelWindow { get; private set; }
         public UserManagerWindow UserManagerWindow { get; private set; }
+        public RoomManagerWindow RoomManagerWindow { get; private set; }
 
         public void SetTimerIntervalByFps(int fps)
         {
@@ -309,7 +310,20 @@ namespace EnhancedMap.Desktop
 
         private void SetStatus(string status)
         {
-            Dispatcher.UIThread.Post(() => StatusText.Text = status);
+            Dispatcher.UIThread.Post(() =>
+            {
+                StatusText.Text = status;
+
+                if (status == "Online")
+                    StatusText.Foreground = Brushes.LimeGreen;
+                else if (status == "Offline")
+                    StatusText.Foreground = Brushes.Red;
+                else
+                    StatusText.Foreground = new SolidColorBrush(Color.Parse("#DDDDDD"));
+
+                string room = (NetworkManager.SocketClient.Room ?? string.Empty).Trim();
+                RoomText.Text = status == "Online" && room.Length > 0 ? $"Room: {room}" : string.Empty;
+            });
         }
 
         // ---------------------------------------------------------------- context menu
@@ -564,11 +578,18 @@ namespace EnhancedMap.Desktop
 
         private void UpdateAdminMenu()
         {
-            bool allowed = NetworkManager.SocketClient.IsConnected && NetworkManager.SocketClient.AccessLevel >= AccessLevel.ServerAdmin;
-            UserManagerMenuItem.IsVisible = allowed;
+            bool connected = NetworkManager.SocketClient.IsConnected;
+            bool serverAdmin = connected && NetworkManager.SocketClient.AccessLevel >= AccessLevel.ServerAdmin;
+            bool roomAdmin = connected && NetworkManager.SocketClient.AccessLevel >= AccessLevel.RoomAdmin;
 
-            if (!allowed && UserManagerWindow != null && UserManagerWindow.IsVisible)
+            UserManagerMenuItem.IsVisible = serverAdmin;
+            RoomManagerMenuItem.IsVisible = roomAdmin;
+
+            if (!serverAdmin && UserManagerWindow != null && UserManagerWindow.IsVisible)
                 UserManagerWindow.Hide();
+
+            if (!roomAdmin && RoomManagerWindow != null && RoomManagerWindow.IsVisible)
+                RoomManagerWindow.Hide();
         }
 
         private void OnUserManagerClick(object sender, RoutedEventArgs e)
@@ -577,6 +598,14 @@ namespace EnhancedMap.Desktop
             UserManagerWindow.Refresh();
             UserManagerWindow.Show(this);
             UserManagerWindow.Activate();
+        }
+
+        private void OnRoomManagerClick(object sender, RoutedEventArgs e)
+        {
+            RoomManagerWindow ??= new RoomManagerWindow();
+            RoomManagerWindow.Refresh();
+            RoomManagerWindow.Show(this);
+            RoomManagerWindow.Activate();
         }
 
         private void OnAboutClick(object sender, RoutedEventArgs e)

@@ -151,7 +151,7 @@ Common ones:
 | `/setprivileges` | Set a user's account level. |
 | `/addroom` / `/removeroom` | Add or remove a room. |
 | `/setroom` | Assign a user to a room. |
-| `/setroompassword` / `/getroompassword` | Manage room passwords (password-only mode). |
+| `/setroompassword` / `/getroompassword` | Manage room passwords (password-only mode). Room admins can manage their own room; server admins any room. |
 | `/setloginsys` | Choose username + password or password-only per room. |
 | `/allusers` / `/allrooms` / `/allusersonline` / `/allusersinroom` | List users and rooms. |
 | `/setport` / `/getport` | Change or read the listening port. |

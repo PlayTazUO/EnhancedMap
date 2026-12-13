@@ -32,13 +32,19 @@ namespace EnhancedMapServerNetCore.Network
 
     public sealed class PLoginResponse : PacketWriter
     {
-        public PLoginResponse(ACCOUNT_LEVEL level, string name) : base(0x1F)
+        public PLoginResponse(ACCOUNT_LEVEL level, string name, string room) : base(0x1F)
         {
             WriteByte(1);
             WriteByte((byte) level);
             WriteByte((byte) name.Length);
             WriteASCII(name);
             WriteByte(Core.Protocol);
+
+            // Trailing actual room name. Older clients ignore the extra bytes, so this stays
+            // backwards compatible.
+            room ??= string.Empty;
+            WriteByte((byte) room.Length);
+            WriteASCII(room);
         }
     }
 
