@@ -24,7 +24,7 @@
           <TextBlock DockPanel.Dock="Top" Name="ConnectionErrorText" Foreground="#D9534F" TextWrapping="Wrap"
                      IsVisible="False" Margin="0,0,0,8" />
           <ScrollViewer>
-            <Grid ColumnDefinitions="150,*" RowDefinitions="Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto" RowSpacing="6">
+            <Grid ColumnDefinitions="150,*" RowDefinitions="Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto" RowSpacing="6">
             <TextBlock Grid.Row="0" Grid.Column="0" Text="Username:" VerticalAlignment="Center" ToolTip.Tip="The account name used to log in to the shard (up to 16 characters)." />
             <TextBox Grid.Row="0" Grid.Column="1" Name="TextName" MaxLength="16" ToolTip.Tip="The account name used to log in to the shard (up to 16 characters)." />
 
@@ -46,9 +46,11 @@
 
             <CheckBox Grid.Row="7" Grid.Column="1" Name="CheckAutoLogin" Content="Auto login at start" ToolTip.Tip="Automatically connect to the remembered server when Enhanced Map starts." />
 
-            <Button Grid.Row="8" Grid.Column="1" Name="ConnectButton" Classes="accent" Content="Connect" Width="120" HorizontalAlignment="Left" Click="OnConnectClick" ToolTip.Tip="Connect to (or disconnect from) the server using the details above." />
+            <CheckBox Grid.Row="8" Grid.Column="1" Name="CheckAutoReconnect" Content="Auto reconnect" ToolTip.Tip="Automatically reconnect if the connection drops. Retries wait 1 second times the retry count (1s, 2s, 3s, ...)." />
 
-            <StackPanel Grid.Row="9" Grid.Column="1" Orientation="Horizontal" Spacing="8">
+            <Button Grid.Row="9" Grid.Column="1" Name="ConnectButton" Classes="accent" Content="Connect" Width="120" HorizontalAlignment="Left" Click="OnConnectClick" ToolTip.Tip="Connect to (or disconnect from) the server using the details above." />
+
+            <StackPanel Grid.Row="10" Grid.Column="1" Orientation="Horizontal" Spacing="8">
               <Button Name="ExportConnectionButton" Content="Export to clipboard" Click="OnExportConnectionClick"
                       ToolTip.Tip="Copy the room name, server IP and port to the clipboard so they can be shared." />
               <Button Name="ImportConnectionButton" Content="Import from clipboard" Click="OnImportConnectionClick"

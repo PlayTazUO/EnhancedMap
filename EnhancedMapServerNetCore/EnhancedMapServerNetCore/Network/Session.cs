@@ -114,7 +114,8 @@ namespace EnhancedMapServerNetCore.Network
 
         public void Flush()
         {
-            if (_socket == null)
+            // Sessions that were disposed (or not accepted yet) have no send event args.
+            if (_socket == null || IsDisposed || _sendEventArgs == null)
                 return;
 
             lock (_sendLock)
@@ -198,7 +199,9 @@ namespace EnhancedMapServerNetCore.Network
 
         private void Send(byte[] data)
         {
-            if (_socket == null)
+            // Never queue data for a session that is disposed or not accepted: there is no
+            // SocketAsyncEventArgs to send it with and the socket is already on its way out.
+            if (_socket == null || IsDisposed || _sendEventArgs == null)
                 return;
 
             if (data != null)

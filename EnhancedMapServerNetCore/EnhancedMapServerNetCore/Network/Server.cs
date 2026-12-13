@@ -129,7 +129,13 @@ namespace EnhancedMapServerNetCore.Network
 
         public void Flush()
         {
-            for (int i = 0; i < _sessions.Count; i++) _sessions[i].Flush();
+            for (int i = 0; i < _sessions.Count; i++)
+            {
+                Session session = _sessions[i];
+                // Disposed sessions stay in this list until ReleaseDisposed runs.
+                if (session != null && !session.IsDisposed)
+                    session.Flush();
+            }
         }
 
         public void CheckSessionsAlive()

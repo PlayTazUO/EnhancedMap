@@ -112,6 +112,7 @@ namespace EnhancedMap.Desktop.Windows
                     Set(TextPort, network, "port");
                     CheckRememberServer.IsChecked = GetBool(network, "rememberserver");
                     CheckAutoLogin.IsChecked = GetBool(network, "autologin");
+                    CheckAutoReconnect.IsChecked = GetBool(network, "autorreconnect");
                 }
 
                 XmlElement general = root["general"];
@@ -221,6 +222,7 @@ namespace EnhancedMap.Desktop.Windows
             TextPort.Text = s["port"].ToString();
             CheckRememberServer.IsChecked = s["rememberserver"].ToBool();
             CheckAutoLogin.IsChecked = s["autologin"].ToBool();
+            CheckAutoReconnect.IsChecked = s["autorreconnect"].ToBool();
 
             CheckShowHits.IsChecked = s["showhits"].ToBool();
             CheckShowStamina.IsChecked = s["showstamina"].ToBool();
@@ -266,6 +268,7 @@ namespace EnhancedMap.Desktop.Windows
                 xml.WriteAttributeString("port", TextPort.Text ?? string.Empty);
                 xml.WriteAttributeString("rememberserver", (CheckRememberServer.IsChecked == true).ToString());
                 xml.WriteAttributeString("autologin", (CheckAutoLogin.IsChecked == true).ToString());
+                xml.WriteAttributeString("autorreconnect", (CheckAutoReconnect.IsChecked == true).ToString());
                 xml.WriteEndElement();
 
                 xml.WriteStartElement("general");
@@ -316,6 +319,7 @@ namespace EnhancedMap.Desktop.Windows
             s["port"] = TextPort.Text ?? "8887";
             s["rememberserver"] = CheckRememberServer.IsChecked == true;
             s["autologin"] = CheckAutoLogin.IsChecked == true;
+            s["autorreconnect"] = CheckAutoReconnect.IsChecked == true;
 
             s["showhits"] = CheckShowHits.IsChecked == true;
             s["showstamina"] = CheckShowStamina.IsChecked == true;
@@ -338,6 +342,11 @@ namespace EnhancedMap.Desktop.Windows
             s["showfps"] = CheckShowFps.IsChecked == true;
             s["fps"] = (int) (NumFps.Value ?? 30);
             s["autoscroll"] = CheckAutoScroll.IsChecked == true;
+
+            // Turning auto-reconnect off cancels an already pending retry right away
+            // instead of waiting for its scheduled attempt.
+            if (CheckAutoReconnect.IsChecked != true)
+                NetworkManager.CancelReconnect();
         }
 
         private static void WriteCheck(XmlWriter xml, string name, CheckBox box)

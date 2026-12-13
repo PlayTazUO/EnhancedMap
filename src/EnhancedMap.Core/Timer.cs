@@ -119,7 +119,26 @@ namespace EnhancedMap
             {
                 _nextDelay = DateTime.Now.AddMilliseconds(_delay);
                 _firstRun = true;
+                // Tick as soon as the delay expires, even if _next from a previous
+                // run is still in the future.
+                _next = _nextDelay;
             }
+            else
+            {
+                _next = DateTime.Now;
+            }
+        }
+
+        /// <summary>
+        ///     Reschedules the timer to first tick after <paramref name="delay" /> ms and then
+        ///     every <paramref name="interval" /> ms.
+        /// </summary>
+        public void Restart(int interval, int delay)
+        {
+            _interval = interval;
+            _delay = delay;
+            Stop();
+            Start();
         }
 
         public void Stop()

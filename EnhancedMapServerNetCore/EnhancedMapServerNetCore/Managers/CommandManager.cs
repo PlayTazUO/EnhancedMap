@@ -421,10 +421,18 @@ namespace EnhancedMapServerNetCore.Managers
                 if (room != null)
                 {
                     User target = UserManager.Get(name);
-                    if (target != null)
-                        target.Session.Dispose();
                     a.Room = room;
                     SendTo(user, "New room '" + name + "' saved.");
+
+                    // An online user must reconnect to pick up the new room, so the session needs to
+                    // be closed. Do it last: sending to an already disposed session is a no-op, so
+                    // any confirmation has to be queued before the socket goes away.
+                    if (target != null)
+                    {
+                        if (target != user)
+                            SendTo(target, $"You have been moved to room '{room.Name}'. Please reconnect.");
+                        target.Session.Dispose();
+                    }
                 }
                 else
                     SendTo(user, "Room not exist.");

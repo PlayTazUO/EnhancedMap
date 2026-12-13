@@ -89,7 +89,7 @@ Open **Settings → Network** and fill in:
 | **Remember credentials** | Stores username/password. |
 | **Remember server** | Stores the IP/port. |
 | **Auto login at start** | Connects automatically on launch. |
-| **Try to reconnect** + reconnect delay | Automatically reconnects if the connection drops. |
+| **Auto reconnect** | Automatically reconnects if the connection drops, waiting 1s × retry count between attempts (1s, 2s, 3s, …). |
 
 Press **Connect**. A status indicator on the map shows the connection state. Once connected
 you will see other players in your room, their vitals, chat, alerts and shared labels.

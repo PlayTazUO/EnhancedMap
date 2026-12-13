@@ -97,6 +97,7 @@ namespace EnhancedMap.Core
             {"port", 8887},
             {"rememberserver", true},
             {"autologin", false},
+            {"autorreconnect", false},
 
             // general
             {"showhits", true},

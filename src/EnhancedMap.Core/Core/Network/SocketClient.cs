@@ -130,7 +130,7 @@ namespace EnhancedMap.Core.Network
                 Send(new PProtocolRequest());
             }
             else
-                NetworkManager.Disconnect(false);
+                NetworkManager.Disconnect(true);
         }
 
         public void Sync()
@@ -203,7 +203,7 @@ namespace EnhancedMap.Core.Network
                 ReceivedPackets = true;*/
             }
             else
-                NetworkManager.Disconnect(false);
+                NetworkManager.Disconnect(true);
         }
 
         //private void ProcessRecvData(int dataStartOffset, int totalReceivedDataSize, int alreadyProcessedDataSize, AsyncUserToken token, SocketAsyncEventArgs e)
@@ -274,7 +274,7 @@ namespace EnhancedMap.Core.Network
 
                     if (size < 3)
                     {
-                        NetworkManager.Disconnect(false);
+                        NetworkManager.Disconnect(true);
                         break;
                     }
 
@@ -376,7 +376,7 @@ namespace EnhancedMap.Core.Network
             }
             catch (CapacityExceededException)
             {
-                NetworkManager.Disconnect(false);
+                NetworkManager.Disconnect(true);
             }
         }
 
