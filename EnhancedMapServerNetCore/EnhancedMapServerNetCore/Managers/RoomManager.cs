@@ -11,6 +11,7 @@ namespace EnhancedMapServerNetCore.Managers
     public static class RoomManager
     {
         private static readonly ConcurrentDictionary<string, Room> _rooms = new ConcurrentDictionary<string, Room>();
+        private static bool _isLoading;
 
         public static ICollection<Room> Rooms => _rooms.Values;
 
@@ -42,6 +43,8 @@ namespace EnhancedMapServerNetCore.Managers
                 room = new Room(name, password);
                 if (!_rooms.TryAdd(name, room))
                     Log.Message(LogTypes.Panic, "Impossible to add room '" + name + "'.");
+                else
+                    RequestAutoSave();
             }
         }
 
@@ -53,6 +56,8 @@ namespace EnhancedMapServerNetCore.Managers
             {
                 if (!_rooms.TryAdd(room.Name, room))
                     Log.Message(LogTypes.Panic, $"Impossible to add room '{room.Name}'");
+                else
+                    RequestAutoSave();
             }
         }
 
@@ -60,6 +65,20 @@ namespace EnhancedMapServerNetCore.Managers
         {
             if (!_rooms.TryRemove(name, out var room))
                 Log.Message(LogTypes.Panic, "Room '" + name + "' not exists.");
+            else
+                RequestAutoSave();
+        }
+
+        /// <summary>
+        ///     Persists the rooms after an in-memory change. Skipped while the initial load is in
+        ///     progress, otherwise loading would rewrite the file for every entry.
+        /// </summary>
+        internal static void RequestAutoSave()
+        {
+            if (_isLoading)
+                return;
+
+            Save();
         }
 
         public static void Load(bool isbackup = false)
@@ -67,6 +86,7 @@ namespace EnhancedMapServerNetCore.Managers
             Log.Message(LogTypes.Trace, "Loading rooms...");
 
             _rooms.Clear();
+            _isLoading = true;
 
             string folderPath = Path.Combine(Core.RootPath, isbackup ? "Backup" : "Data");
             if (!Directory.Exists(folderPath)) Directory.CreateDirectory(folderPath);
@@ -76,6 +96,7 @@ namespace EnhancedMapServerNetCore.Managers
             if (!File.Exists(path))
             {
                 Log.Message(LogTypes.Warning, $"Rooms files not found at '{path}'");
+                _isLoading = false;
                 return;
             }
 
@@ -112,9 +133,11 @@ namespace EnhancedMapServerNetCore.Managers
                 else
                     Log.Message(LogTypes.Error, "Impossible to restore Rooms.xml");
 
+                _isLoading = false;
                 return;
             }
 
+            _isLoading = false;
             Log.Message(LogTypes.Trace, $"{loaded} rooms loaded.");
         }
 

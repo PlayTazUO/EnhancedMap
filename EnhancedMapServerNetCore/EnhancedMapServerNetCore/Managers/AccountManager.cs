@@ -12,6 +12,7 @@ namespace EnhancedMapServerNetCore.Managers
     public static class AccountManager
     {
         private static readonly ConcurrentDictionary<string, Account> _accounts = new ConcurrentDictionary<string, Account>();
+        private static bool _isLoading;
 
         public static IReadOnlyList<Account> Accounts => (IReadOnlyList<Account>)_accounts.Values;
 
@@ -55,6 +56,8 @@ namespace EnhancedMapServerNetCore.Managers
                     account = new Account(name, password, room, level, true);
                     if (!_accounts.TryAdd(name, account))
                         Log.Message(LogTypes.Panic, $"Impossible to add account '{name}'");
+                    else
+                        Save();
                 }
             }
         }
@@ -71,6 +74,8 @@ namespace EnhancedMapServerNetCore.Managers
             {
                 if (!_accounts.TryAdd(account.Name, account))
                     Log.Message(LogTypes.Panic, $"Impossible to add account '{account.Name}'");
+                else
+                    RequestAutoSave();
             }
         }
 
@@ -82,6 +87,20 @@ namespace EnhancedMapServerNetCore.Managers
         {
             if (!_accounts.TryRemove(name, out var account))
                 Log.Message(LogTypes.Panic, $"Account '{name}' not exists");
+            else
+                RequestAutoSave();
+        }
+
+        /// <summary>
+        ///     Persists the accounts after an in-memory change. Skipped while the initial load
+        ///     is in progress, otherwise loading would rewrite the file for every entry.
+        /// </summary>
+        internal static void RequestAutoSave()
+        {
+            if (_isLoading)
+                return;
+
+            Save();
         }
 
         /// <summary>
@@ -202,6 +221,7 @@ namespace EnhancedMapServerNetCore.Managers
             Log.Message(LogTypes.Trace, "Loading accounts...");
 
             _accounts.Clear();
+            _isLoading = true;
 
             string folderPath = Path.Combine(Core.RootPath, isbackup ? "Backup" : "Data");
             if (!Directory.Exists(folderPath)) Directory.CreateDirectory(folderPath);
@@ -211,6 +231,7 @@ namespace EnhancedMapServerNetCore.Managers
             if (!File.Exists(path))
             {
                 Log.Message(LogTypes.Warning, $"Accounts files not found at '{path}'");
+                _isLoading = false;
                 return;
             }
 
@@ -247,9 +268,11 @@ namespace EnhancedMapServerNetCore.Managers
                 else
                     Log.Message(LogTypes.Error, "Impossible to restore Accounts.xml");
 
+                _isLoading = false;
                 return;
             }
 
+            _isLoading = false;
             Log.Message(LogTypes.Trace, $"{loaded} accounts loaded.");
         }
 

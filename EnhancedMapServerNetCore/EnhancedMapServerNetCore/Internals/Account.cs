@@ -8,7 +8,12 @@ namespace EnhancedMapServerNetCore.Internals
 {
     public sealed class Account
     {
+        private bool _autoSave;
+        private string _cryptedPassword;
+        private ACCOUNT_LEVEL _accountLevel;
+        private bool _isBanned;
         private bool _isKicked;
+        private Room _room;
 
         public Account(string name, string password, Room room, ACCOUNT_LEVEL level, bool enabled)
         {
@@ -19,6 +24,10 @@ namespace EnhancedMapServerNetCore.Internals
             IsKicked = false;
             IsBanned = !enabled;
             Room = room;
+
+            // Enable persistence only once the instance is fully populated, so constructing a
+            // new account does not write half-initialized state to disk.
+            _autoSave = true;
         }
 
         public Account(XmlElement node)
@@ -52,26 +61,65 @@ namespace EnhancedMapServerNetCore.Internals
             if (!DateTime.TryParseExact(Utility.GetText(node["kicktime"], null), "MM/dd/yyyy HH:mm:ss", CultureInfo.InvariantCulture, DateTimeStyles.None, out var kicktime))
                 kicktime = DateTime.MinValue;
             KickTime = kicktime;
+
+            _autoSave = true;
         }
 
         public Guid Guid { get; }
         public string Name { get; }
-        public string CryptedPassword { get; set; }
-        public ACCOUNT_LEVEL AccountLevel { get; set; }
-        public bool IsKicked { get; set; }
 
-        public bool IsBanned
+        public string CryptedPassword
+        {
+            get => _cryptedPassword;
+            set
+            {
+                _cryptedPassword = value;
+                AutoSave();
+            }
+        }
+
+        public ACCOUNT_LEVEL AccountLevel
+        {
+            get => _accountLevel;
+            set
+            {
+                _accountLevel = value;
+                AutoSave();
+            }
+        }
+
+        public bool IsKicked
         {
             get => _isKicked;
             set
             {
-                if (_isKicked = value) KickTime = DateTime.Now.AddSeconds(SettingsManager.Configuration.KickTimer);
-                else KickTime = DateTime.MinValue;
+                _isKicked = value;
+                AutoSave();
+            }
+        }
+
+        public bool IsBanned
+        {
+            get => _isBanned;
+            set
+            {
+                _isBanned = value;
+                KickTime = value ? DateTime.Now.AddSeconds(SettingsManager.Configuration.KickTimer) : DateTime.MinValue;
+                AutoSave();
             }
         }
 
         public DateTime KickTime { get; private set; }
-        public Room Room { get; set; }
+
+        public Room Room
+        {
+            get => _room;
+            set
+            {
+                _room = value;
+                AutoSave();
+            }
+        }
 
 
         public bool IsPasswordGood(string psw)
@@ -113,6 +161,12 @@ namespace EnhancedMapServerNetCore.Internals
             xml.WriteElementString("kicktime", KickTime.ToString());
 
             xml.WriteEndElement();
+        }
+
+        private void AutoSave()
+        {
+            if (_autoSave)
+                AccountManager.RequestAutoSave();
         }
     }
 }

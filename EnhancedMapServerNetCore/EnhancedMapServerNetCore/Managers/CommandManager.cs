@@ -444,7 +444,6 @@ namespace EnhancedMapServerNetCore.Managers
             else
             {
                 user.Account.CryptPassword(password);
-                AccountManager.Save();
                 SendTo(user, "PASSWORDCHANGED");
                 Log.Message(LogTypes.Info, $"{user} changed their password.");
             }
