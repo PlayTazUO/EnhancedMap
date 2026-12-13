@@ -85,10 +85,11 @@ namespace EnhancedMapServerNetCore.Managers
         }
 
         /// <summary>
-        ///     Creates a normal account (in the default "General" room) on the fly when
-        ///     <see cref="Configuration.Config.AutoCreateAccounts" /> is enabled.
+        ///     Creates a normal account on the fly when
+        ///     <see cref="Configuration.Config.AutoCreateAccounts" /> is enabled. The client's
+        ///     requested room is used when it exists; otherwise the default "General" room is used.
         /// </summary>
-        private static bool TryAutoCreate(string username, string password, out Account account)
+        private static bool TryAutoCreate(string username, string password, string roomname, out Account account)
         {
             account = null;
 
@@ -98,11 +99,14 @@ namespace EnhancedMapServerNetCore.Managers
                 return false;
             }
 
-            Room room = RoomManager.Get("General");
+            Room room = string.IsNullOrWhiteSpace(roomname) ? null : RoomManager.Get(roomname);
+
+            if (room == null)
+                room = RoomManager.Get("General");
 
             if (room == null)
             {
-                Log.Message(LogTypes.Warning, "Cannot auto-create account: 'General' room not found.");
+                Log.Message(LogTypes.Warning, "Cannot auto-create account: no requested room and 'General' room not found.");
                 return false;
             }
 
@@ -121,7 +125,7 @@ namespace EnhancedMapServerNetCore.Managers
         }
 
 
-        public static bool CanConnect(string username, string password, Session session)
+        public static bool CanConnect(string username, string password, string roomname, Session session)
         {
             /*if (SettingsManager.Configuration.CredentialsSystem == Configuration.CREDENTIAL_SYSTEM.USERNAME_AND_ID)
             {
@@ -145,7 +149,7 @@ namespace EnhancedMapServerNetCore.Managers
                     return false;
                 }
 
-                if (!TryAutoCreate(username, password, out account))
+                if (!TryAutoCreate(username, password, roomname, out account))
                     return false;
             }
 

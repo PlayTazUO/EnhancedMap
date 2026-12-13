@@ -5,6 +5,7 @@ using System.Linq;
 using System.Xml;
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Input.Platform;
 using Avalonia.Interactivity;
 using Avalonia.Media;
 using Avalonia.Threading;
@@ -105,6 +106,7 @@ namespace EnhancedMap.Desktop.Windows
                 {
                     Set(TextName, network, "username");
                     Set(TextPassword, network, "password");
+                    Set(TextRoom, network, "room");
                     CheckRememberCredentials.IsChecked = GetBool(network, "remembercredentials");
                     Set(TextIp, network, "ip");
                     Set(TextPort, network, "port");
@@ -213,6 +215,7 @@ namespace EnhancedMap.Desktop.Windows
             var s = Global.SettingsCollection;
             TextName.Text = s["username"].ToString();
             TextPassword.Text = s["password"].ToString();
+            TextRoom.Text = s["room"].ToString();
             CheckRememberCredentials.IsChecked = s["remembercredentials"].ToBool();
             TextIp.Text = s["ip"].ToString();
             TextPort.Text = s["port"].ToString();
@@ -257,6 +260,7 @@ namespace EnhancedMap.Desktop.Windows
                 xml.WriteStartElement("network");
                 xml.WriteAttributeString("username", TextName.Text ?? string.Empty);
                 xml.WriteAttributeString("password", CheckRememberCredentials.IsChecked == true ? TextPassword.Text ?? string.Empty : string.Empty);
+                xml.WriteAttributeString("room", TextRoom.Text ?? string.Empty);
                 xml.WriteAttributeString("remembercredentials", (CheckRememberCredentials.IsChecked == true).ToString());
                 xml.WriteAttributeString("ip", CheckRememberServer.IsChecked == true ? TextIp.Text ?? string.Empty : string.Empty);
                 xml.WriteAttributeString("port", TextPort.Text ?? string.Empty);
@@ -306,6 +310,7 @@ namespace EnhancedMap.Desktop.Windows
 
             s["username"] = TextName.Text ?? "You";
             s["password"] = TextPassword.Text ?? string.Empty;
+            s["room"] = TextRoom.Text ?? string.Empty;
             s["remembercredentials"] = CheckRememberCredentials.IsChecked == true;
             s["ip"] = TextIp.Text ?? string.Empty;
             s["port"] = TextPort.Text ?? "8887";
@@ -365,6 +370,121 @@ namespace EnhancedMap.Desktop.Windows
                     ConnectionErrorText.IsVisible = true;
                 }
             }
+        }
+
+        private async void OnExportConnectionClick(object sender, RoutedEventArgs e)
+        {
+            var clipboard = TopLevel.GetTopLevel(this)?.Clipboard;
+            if (clipboard == null)
+            {
+                ShowConnectionShareStatus("Clipboard is not available.", false);
+                return;
+            }
+
+            string text = $"room={(TextRoom.Text ?? string.Empty).Trim()};" +
+                          $"ip={(TextIp.Text ?? string.Empty).Trim()};" +
+                          $"port={(TextPort.Text ?? string.Empty).Trim()}";
+
+            try
+            {
+                await clipboard.SetTextAsync(text);
+            }
+            catch
+            {
+                ShowConnectionShareStatus("Unable to write to the clipboard.", false);
+                return;
+            }
+
+            ShowConnectionShareStatus("Connection settings copied to clipboard.", true);
+        }
+
+        private async void OnImportConnectionClick(object sender, RoutedEventArgs e)
+        {
+            var clipboard = TopLevel.GetTopLevel(this)?.Clipboard;
+            if (clipboard == null)
+            {
+                ShowConnectionShareStatus("Clipboard is not available.", false);
+                return;
+            }
+
+            string text;
+            try
+            {
+                text = await clipboard.TryGetTextAsync();
+            }
+            catch
+            {
+                ShowConnectionShareStatus("Unable to read from the clipboard.", false);
+                return;
+            }
+
+            if (!TryParseConnectionSettings(text, out string room, out string ip, out string port))
+            {
+                ShowConnectionShareStatus("Clipboard does not contain valid connection settings.", false);
+                return;
+            }
+
+            TextRoom.Text = room;
+            TextIp.Text = ip;
+            TextPort.Text = port;
+            ApplyToCollection();
+            ShowConnectionShareStatus("Connection settings imported from clipboard.", true);
+        }
+
+        /// <summary>
+        ///     Parses the text produced by the export button. Accepts the room name under either
+        ///     the <c>room</c> or <c>channel</c> key, and tolerates spaces and newlines.
+        /// </summary>
+        private static bool TryParseConnectionSettings(string text, out string room, out string ip, out string port)
+        {
+            room = ip = port = string.Empty;
+
+            if (string.IsNullOrWhiteSpace(text))
+                return false;
+
+            bool hasRoom = false, hasIp = false, hasPort = false;
+            string normalized = text.Replace("\r", ";").Replace("\n", ";");
+
+            foreach (string part in normalized.Split(new[] {';'}, StringSplitOptions.RemoveEmptyEntries))
+            {
+                int separator = part.IndexOf('=');
+                if (separator < 0)
+                    separator = part.IndexOf(':');
+                if (separator <= 0)
+                    continue;
+
+                string key = part.Substring(0, separator).Trim().ToLowerInvariant();
+                string value = part.Substring(separator + 1).Trim();
+
+                switch (key)
+                {
+                    case "room":
+                    case "channel":
+                        room = value;
+                        hasRoom = true;
+                        break;
+                    case "ip":
+                    case "host":
+                        ip = value;
+                        hasIp = true;
+                        break;
+                    case "port":
+                        port = value;
+                        hasPort = true;
+                        break;
+                }
+            }
+
+            return hasRoom && hasIp && hasPort
+                              && !string.IsNullOrWhiteSpace(ip)
+                              && int.TryParse(port, out int parsedPort)
+                              && parsedPort >= 1 && parsedPort <= 65535;
+        }
+
+        private void ShowConnectionShareStatus(string message, bool success)
+        {
+            ConnectionShareStatus.Text = message;
+            ConnectionShareStatus.Foreground = Brush.Parse(success ? "#7FB77E" : "#D9534F");
         }
 
         private void OnSaveLogClick(object sender, RoutedEventArgs e)

@@ -55,14 +55,20 @@ namespace EnhancedMap.Core.Network
 
     public sealed class PLoginRequest : PacketWriter
     {
-        public PLoginRequest(string username, string password) : base(0x1F)
+        public PLoginRequest(string username, string password, string room) : base(0x1F)
         {
-            int offset = NetworkManager.SocketClient.Protocol == Protocol.Protocol03 ? 0 : 1;
-
             WriteByte((byte) (username.Length + 0));
             WriteByte((byte) (password.Length + 0));
             WriteASCII(username);
             WriteASCII(password);
+
+            // Optional trailing room name. Older servers stop reading after the password,
+            // so leaving it off keeps the packet compatible.
+            if (!string.IsNullOrEmpty(room))
+            {
+                WriteByte((byte) room.Length);
+                WriteASCII(room);
+            }
         }
     }
 

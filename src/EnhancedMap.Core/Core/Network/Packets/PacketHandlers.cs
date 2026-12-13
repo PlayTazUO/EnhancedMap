@@ -128,7 +128,7 @@ namespace EnhancedMap.Core.Network
         private static void ProtocolChoose(Packet p)
         {
             NetworkManager.SocketClient.Protocol = (Protocol) p.ReadByte();
-            NetworkManager.SocketClient.Send(new PLoginRequest(Global.SettingsCollection["username"].ToString(), Global.SettingsCollection["password"].ToString()));
+            NetworkManager.SocketClient.Send(new PLoginRequest(Global.SettingsCollection["username"].ToString(), Global.SettingsCollection["password"].ToString(), Global.SettingsCollection["room"].ToString()));
         }
 
         private static void NewAlert(Packet p)

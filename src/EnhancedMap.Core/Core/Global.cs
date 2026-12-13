@@ -91,6 +91,7 @@ namespace EnhancedMap.Core
             // network
             {"username", "You"},
             {"password", ""},
+            {"room", ""},
             {"remembercredentials", true},
             {"ip", "127.0.0.1"},
             {"port", 8887},

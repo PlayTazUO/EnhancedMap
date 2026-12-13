@@ -83,6 +83,7 @@ Open **Settings → Network** and fill in:
 | --- | --- |
 | **Username** | Must match an account on the server (max 16 chars). |
 | **Password** | Must match that account (max 16 chars). |
+| **Room name** | Used only when the server auto-creates accounts; existing accounts keep their assigned room. |
 | **Server IP** | Hostname or IP of the machine running `EnhancedMapServer`. |
 | **Server port** | Default `8887` (must match the server's configured port). |
 | **Remember credentials** | Stores username/password. |
@@ -92,6 +93,9 @@ Open **Settings → Network** and fill in:
 
 Press **Connect**. A status indicator on the map shows the connection state. Once connected
 you will see other players in your room, their vitals, chat, alerts and shared labels.
+
+Use **Export to clipboard** / **Import from clipboard** on the Network tab to share just the
+room name, server IP, and port. Credentials are never included.
 
 ### 4. Desktop files
 

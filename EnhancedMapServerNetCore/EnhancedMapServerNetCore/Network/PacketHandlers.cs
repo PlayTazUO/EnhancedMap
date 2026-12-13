@@ -64,7 +64,16 @@ namespace EnhancedMapServerNetCore.Network
             string username = p.ReadASCII(userlen);
             string password = p.ReadASCII(passwordlen);
 
-            if (!AccountManager.CanConnect(username, password, client))
+            // Optional trailing room name sent by newer clients. Older clients stop after
+            // the password, in which case the server falls back to its default room.
+            string room = string.Empty;
+            if (p.Position < p.Length)
+            {
+                byte roomlen = p.ReadByte();
+                room = p.ReadASCII(roomlen);
+            }
+
+            if (!AccountManager.CanConnect(username, password, room, client))
                 client.Dispose();
         }
 
