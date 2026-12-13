@@ -22,6 +22,7 @@ namespace EnhancedMapServerNetCore.Managers
             { "addroom", new Tuple<ACCOUNT_LEVEL, Action<User, string[]>>(ACCOUNT_LEVEL.SERVER_ADMIN, AddRoom)},
             { "removeroom", new Tuple<ACCOUNT_LEVEL, Action<User, string[]>>(ACCOUNT_LEVEL.SERVER_ADMIN, RemoveRoom)},
             { "setpassword", new Tuple<ACCOUNT_LEVEL, Action<User, string[]>>(ACCOUNT_LEVEL.ROOM_ADMIN, SetPassword)},
+            { "changepassword", new Tuple<ACCOUNT_LEVEL, Action<User, string[]>>(ACCOUNT_LEVEL.NORMAL, ChangeOwnPassword)},
             { "setroom", new Tuple<ACCOUNT_LEVEL, Action<User, string[]>>(ACCOUNT_LEVEL.SERVER_ADMIN, SetRoom)},
             { "allusersonline", new Tuple<ACCOUNT_LEVEL, Action<User, string[]>>(ACCOUNT_LEVEL.SERVER_ADMIN, AllUsersOnline)},
             { "userinfo", new Tuple<ACCOUNT_LEVEL, Action<User, string[]>>(ACCOUNT_LEVEL.SERVER_ADMIN, UserInfo)},
@@ -403,6 +404,49 @@ namespace EnhancedMapServerNetCore.Managers
                     a.CryptPassword(password);
                     SendTo(user, "New password \"" + password + "\" saved");
                 }
+            }
+        }
+
+        /// <summary>
+        ///     Lets a logged in user change the password of their own account. The current
+        ///     password is required so a hijacked session cannot lock the owner out.
+        ///     Replies with the exact keyword <c>PASSWORDCHANGED</c> on success, which the
+        ///     desktop client uses to update its saved password.
+        /// </summary>
+        private static void ChangeOwnPassword(User user, params string[] args)
+        {
+            if (user?.Account == null)
+                return;
+
+            if (args.Length < 2)
+            {
+                SendTo(user, "Current password and new password are required.");
+                return;
+            }
+
+            string current = args[0];
+            string password = args[1];
+
+            if (!user.Account.IsPasswordGood(current))
+            {
+                SendTo(user, "The current password is not correct.");
+                return;
+            }
+
+            if (string.IsNullOrWhiteSpace(password))
+                SendTo(user, "Password must contain chars");
+            else if (password.Length > 16)
+                SendTo(user, "Max password length is 16 chars");
+            else if (!Utility.IsStringAllowed(password))
+                SendTo(user, "Some char is not allowed into: \"" + password + "\"");
+            else if (user.Account.IsPasswordGood(password))
+                SendTo(user, "The new password must be different from the current one.");
+            else
+            {
+                user.Account.CryptPassword(password);
+                AccountManager.Save();
+                SendTo(user, "PASSWORDCHANGED");
+                Log.Message(LogTypes.Info, $"{user} changed their password.");
             }
         }
 

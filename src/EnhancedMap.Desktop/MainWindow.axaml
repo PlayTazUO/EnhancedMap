@@ -9,11 +9,16 @@
   <DockPanel>
     <Menu DockPanel.Dock="Top" Name="MainMenu">
       <MenuItem Header="_Map">
-        <MenuItem Header="_Connect" Name="ConnectMenuItem" Click="OnConnectClick" />
         <MenuItem Header="Map _Maker..." Click="OnMapMakerClick" />
         <MenuItem Header="_Flip view" Name="FlipMenuItem" Click="OnFlipClick" />
         <Separator />
         <MenuItem Header="E_xit" Click="OnExitClick" />
+      </MenuItem>
+      <MenuItem Header="_Connection" Name="ConnectionMenu">
+        <MenuItem Header="_Connect" Name="ConnectionConnectMenuItem" Click="OnConnectClick" ToolTip.Tip="Connect to (or disconnect from) the server." />
+        <Separator />
+        <MenuItem Header="Account _info..." Click="OnAccountInfoClick" ToolTip.Tip="Open the networking page in settings." />
+        <MenuItem Header="Change _password..." Name="ChangePasswordMenuItem" Click="OnChangePasswordClick" ToolTip.Tip="Change the password of the account you are logged in with." />
       </MenuItem>
       <MenuItem Header="_View">
         <MenuItem Header="_Free view" Name="FreeViewMenuItem" Click="OnFreeViewClick" />

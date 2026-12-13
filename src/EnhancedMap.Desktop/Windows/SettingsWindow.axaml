@@ -194,6 +194,12 @@
           <TextBlock Text="EnhancedMap - a free UO mapping tool." TextWrapping="Wrap" />
           <TextBlock Text="Cross-platform port: .NET 10 + Avalonia + SkiaSharp." TextWrapping="Wrap" />
           <TextBlock Text="Converted to Dotnet 10 and modernized by TazmanianTad" TextWrapping="Wrap" />
+          <StackPanel Orientation="Horizontal" Spacing="6">
+            <TextBlock Text="Discord:" VerticalAlignment="Center" />
+            <TextBlock Name="DiscordLink" Text="https://discord.gg/QvqzkB95G4" VerticalAlignment="Center"
+                       Foreground="{DynamicResource AccentBrush}" TextDecorations="Underline" Cursor="Hand"
+                       PointerPressed="OnDiscordLinkClick" ToolTip.Tip="Join the Enhanced Map Discord server." />
+          </StackPanel>
         </StackPanel>
       </TabItem>
     </TabControl>

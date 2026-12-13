@@ -50,10 +50,10 @@ namespace EnhancedMap.Desktop
             SocketClient.Waiting += (s, e) => SetStatus("Waiting...");
             SocketClient.Disconnected += (s, e) => SetStatus("Offline");
 
-            SocketClient.Connected += (s, e) => Dispatcher.UIThread.Post(UpdateAdminMenu);
-            SocketClient.Waiting += (s, e) => Dispatcher.UIThread.Post(UpdateAdminMenu);
-            SocketClient.Disconnected += (s, e) => Dispatcher.UIThread.Post(UpdateAdminMenu);
-            UpdateAdminMenu();
+            SocketClient.Connected += (s, e) => Dispatcher.UIThread.Post(UpdateMenus);
+            SocketClient.Waiting += (s, e) => Dispatcher.UIThread.Post(UpdateMenus);
+            SocketClient.Disconnected += (s, e) => Dispatcher.UIThread.Post(UpdateMenus);
+            UpdateMenus();
 
             _timer = new DispatcherTimer {Interval = TimeSpan.FromMilliseconds(1000.0 / Math.Max(1, Global.SettingsCollection["fps"].ToInt()))};
             _timer.Tick += OnTimerTick;
@@ -71,6 +71,7 @@ namespace EnhancedMap.Desktop
         public SharedLabelWindow SharedLabelWindow { get; private set; }
         public UserManagerWindow UserManagerWindow { get; private set; }
         public RoomManagerWindow RoomManagerWindow { get; private set; }
+        public ChangePasswordWindow ChangePasswordWindow { get; private set; }
 
         public void SetTimerIntervalByFps(int fps)
         {
@@ -574,6 +575,42 @@ namespace EnhancedMap.Desktop
             SettingsWindow.ClearConnectionError();
             SettingsWindow.RefreshCenterUsers();
             SettingsWindow.Show(this);
+        }
+
+        private void OnAccountInfoClick(object sender, RoutedEventArgs e)
+        {
+            SettingsWindow.ClearConnectionError();
+            SettingsWindow.RefreshCenterUsers();
+            SettingsWindow.ShowNetworkTab(this);
+        }
+
+        private void OnChangePasswordClick(object sender, RoutedEventArgs e)
+        {
+            if (!NetworkManager.SocketClient.IsConnected)
+            {
+                var dialog = new MessageDialog("Change Password", "Connect to the server before changing your password.");
+                dialog.Show(this);
+                return;
+            }
+
+            ChangePasswordWindow ??= new ChangePasswordWindow();
+            ChangePasswordWindow.Prepare();
+            ChangePasswordWindow.Show(this);
+        }
+
+        private void UpdateMenus()
+        {
+            UpdateConnectionMenu();
+            UpdateAdminMenu();
+        }
+
+        private void UpdateConnectionMenu()
+        {
+            bool connected = NetworkManager.SocketClient.IsConnected;
+            bool waiting = NetworkManager.SocketClient.Status == ConnectionStatus.Waiting;
+
+            ConnectionConnectMenuItem.Header = connected ? "_Disconnect" : waiting ? "_Cancel" : "_Connect";
+            ChangePasswordMenuItem.IsEnabled = connected;
         }
 
         private void UpdateAdminMenu()

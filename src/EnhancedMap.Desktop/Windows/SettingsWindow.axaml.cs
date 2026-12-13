@@ -5,6 +5,7 @@ using System.Linq;
 using System.Xml;
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Input;
 using Avalonia.Input.Platform;
 using Avalonia.Interactivity;
 using Avalonia.Media;
@@ -54,6 +55,29 @@ namespace EnhancedMap.Desktop.Windows
         public void ApplySettings()
         {
             ApplyToCollection();
+        }
+
+        /// <summary>
+        ///     Updates the stored password after a successful in-session password change so a
+        ///     reconnect (and the next save) uses the new one.
+        /// </summary>
+        public void SetPassword(string password)
+        {
+            TextPassword.Text = password ?? string.Empty;
+            Global.SettingsCollection["password"] = password ?? string.Empty;
+        }
+
+        /// <summary>
+        ///     Brings the settings window to the front on the Network tab.
+        /// </summary>
+        public void ShowNetworkTab(Window owner)
+        {
+            Tabs.SelectedItem = NetworkTab;
+
+            if (!IsVisible)
+                Show(owner);
+
+            Activate();
         }
 
         /// <summary>
@@ -360,6 +384,22 @@ namespace EnhancedMap.Desktop.Windows
         {
             SaveSettings();
             Hide();
+        }
+
+        private async void OnDiscordLinkClick(object sender, PointerPressedEventArgs e)
+        {
+            var launcher = TopLevel.GetTopLevel(this)?.Launcher;
+            if (launcher == null)
+                return;
+
+            try
+            {
+                await launcher.LaunchUriAsync(new Uri("https://discord.gg/QvqzkB95G4"));
+            }
+            catch (Exception ex)
+            {
+                Logger.Error("Unable to open the Discord link: " + ex.Message);
+            }
         }
 
         private void OnConnectClick(object sender, RoutedEventArgs e)
