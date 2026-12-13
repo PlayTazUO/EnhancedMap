@@ -1,0 +1,38 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        x:Class="EnhancedMap.Desktop.Windows.PlayersWindow"
+        Width="340" Height="440"
+        MinWidth="240" MinHeight="260"
+        WindowStartupLocation="CenterOwner"
+        ShowInTaskbar="False"
+        Title="Players">
+  <DockPanel Margin="12">
+    <Border DockPanel.Dock="Top" Padding="12,8" Margin="0,0,0,10" CornerRadius="8"
+            Background="{DynamicResource SurfaceBrush}" BorderBrush="{DynamicResource FieldBorderBrush}" BorderThickness="1">
+      <StackPanel Orientation="Horizontal" Spacing="10">
+        <Border Width="4" Height="18" CornerRadius="2" Background="{DynamicResource AccentBrush}" VerticalAlignment="Center" />
+        <TextBlock Text="Enhanced Map — Players" FontSize="18" FontWeight="Bold" VerticalAlignment="Center" />
+      </StackPanel>
+    </Border>
+
+    <StackPanel DockPanel.Dock="Top" Spacing="8" Margin="0,0,0,8">
+      <TextBlock Name="StatusText" Foreground="{DynamicResource MutedTextBrush}" Text="No other users in this room." />
+      <TextBlock Name="FollowingText" Foreground="{DynamicResource AccentBrush}" Text="Not following anyone." />
+    </StackPanel>
+
+    <StackPanel DockPanel.Dock="Bottom" Spacing="8" Margin="0,10,0,0">
+      <StackPanel Orientation="Horizontal" Spacing="8">
+        <Button Name="FollowButton" Content="Follow" Width="90" Click="OnFollowClick" ToolTip.Tip="Keep the map centered on this user." />
+        <Button Name="CenterButton" Content="Center" Width="90" Click="OnCenterClick" ToolTip.Tip="Center the map on this user once and stop following." />
+        <Button Name="StopButton" Content="Stop" Width="90" Click="OnStopClick" ToolTip.Tip="Stop following the current user." />
+      </StackPanel>
+      <Button Content="Close" HorizontalAlignment="Right" Width="90" Click="OnCloseClick" />
+    </StackPanel>
+
+    <Border CornerRadius="8" Background="{DynamicResource FieldBrush}"
+            BorderBrush="{DynamicResource FieldBorderBrush}" BorderThickness="1" Padding="4">
+      <ListBox Name="PlayersList" SelectionChanged="OnSelectionChanged"
+               DoubleTapped="OnPlayersDoubleTapped" />
+    </Border>
+  </DockPanel>
+</Window>

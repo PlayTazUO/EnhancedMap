@@ -32,6 +32,10 @@ namespace EnhancedMap.Desktop.Windows
             SocketClient.Disconnected += (s, e) => Dispatcher.UIThread.Post(() => ConnectButton.Content = "Connect");
             SocketClient.Waiting += (s, e) => Dispatcher.UIThread.Post(() => ConnectButton.Content = "Cancel");
 
+            RoomUsers.UserConnected += (s, e) => Dispatcher.UIThread.Post(RefreshCenterUsers);
+            RoomUsers.UserDisconnected += (s, e) => Dispatcher.UIThread.Post(RefreshCenterUsers);
+            RoomUsers.Cleared += (s, e) => Dispatcher.UIThread.Post(RefreshCenterUsers);
+
             Logger.MessageWrited += OnLogMessage;
 
             BuildLabelsTab();
@@ -204,7 +208,7 @@ namespace EnhancedMap.Desktop.Windows
             ComboCenterUser.Items.Clear();
             ComboCenterUser.Items.Add(CenterNone);
 
-            var names = RenderObjectsManager.Get<UserObject>().Where(u => u != null && !u.IsDisposing).Select(u => u.Name).Distinct().ToList();
+            var names = RoomUsers.Names.ToList();
 
             if (!string.IsNullOrEmpty(current) && !names.Contains(current))
                 names.Add(current);
@@ -228,7 +232,7 @@ namespace EnhancedMap.Desktop.Windows
                 return;
             }
 
-            UserObject user = RenderObjectsManager.GetUser(name);
+            UserObject user = RoomUsers.Get(name);
             if (user != null)
                 Global.CenterOn(user);
             else
@@ -586,6 +590,20 @@ namespace EnhancedMap.Desktop.Windows
         // ---------------------------------------------------------------- labels tab
 
         private BuildSet _labelsSelectedSet;
+
+        /// <summary>
+        ///     Rebuilds the labels tab from the currently loaded definition sets. Called once the
+        ///     definitions have been loaded, since they are not available when the window is created.
+        /// </summary>
+        public void RefreshLabels()
+        {
+            BuildSet previous = _labelsSelectedSet;
+
+            if (previous != null && !FilesManager.BuildSets.Contains(previous))
+                _labelsSelectedSet = FilesManager.BuildSets.FirstOrDefault(s => s.Name == previous.Name);
+
+            BuildLabelsTab();
+        }
 
         private void BuildLabelsTab()
         {

@@ -64,6 +64,7 @@ namespace EnhancedMap.Desktop
 
         public SettingsWindow SettingsWindow { get; }
         public ChatWindow ChatWindow { get; }
+        public PlayersWindow PlayersWindow { get; private set; }
         public MarkersEditorWindow MarkersEditorWindow { get; private set; }
         public MarkerManagerWindow MarkerManagerWindow { get; private set; }
         public SearcherWindow SearcherWindow { get; private set; }
@@ -78,6 +79,16 @@ namespace EnhancedMap.Desktop
             _timer.Interval = TimeSpan.FromMilliseconds(1000.0 / Math.Max(1, fps));
         }
 
+        /// <summary>
+        ///     Requests a repaint on the next UI tick. Used by the other windows after they changed
+        ///     the view position (follow/center), which does not necessarily involve network traffic.
+        /// </summary>
+        public void RequestRefresh()
+        {
+            _requestRefresh = true;
+            Map.InvalidateVisual();
+        }
+
         // ---------------------------------------------------------------- lifecycle
 
         private async void OnOpened(object sender, EventArgs e)
@@ -90,6 +101,7 @@ namespace EnhancedMap.Desktop
                 FilesManager.Guardlines.ForEach(s => RenderObjectsManager.AddGuardline(new GuardLineObject(s)));
                 FilesManager.Houses.ForEach(s => RenderObjectsManager.AddHouse(new HouseObject(s)));
                 FilesManager.BuildSets.ForEach(s => s.Entries.ForEach(a => RenderObjectsManager.AddBuilding(new BuildingObject(a))));
+                SettingsWindow.RefreshLabels();
             }
             catch (Exception ex)
             {
@@ -258,7 +270,10 @@ namespace EnhancedMap.Desktop
 
         private bool UpdatePosition()
         {
-            if (Global.FreeView || Global.TrackedUser == null || Global.TrackedUser.IsDisposing)
+            // Never move the view while the user is panning it: a recenter between two drag events
+            // shows up as the map jumping away from the cursor (this also happens when FreeView is
+            // reset from somewhere else, e.g. when the followed user connects again).
+            if (Map.IsDragging || Global.FreeView || Global.TrackedUser == null || Global.TrackedUser.IsDisposing || !Global.TrackedUser.InGame)
                 return false;
 
             bool ok = false;
@@ -341,20 +356,30 @@ namespace EnhancedMap.Desktop
             var menu = (ContextMenu) sender;
             menu.Items.Clear();
 
-            var usersItem = new MenuItem {Header = $"Users: {RenderObjectsManager.Get<UserObject>().Length}"};
-            foreach (UserObject user in RenderObjectsManager.Get<UserObject>())
+            UserObject[] roomUsers = RoomUsers.All;
+            var usersItem = new MenuItem {Header = $"Users: {roomUsers.Length}"};
+            foreach (UserObject user in roomUsers)
             {
                 if (user == null || user.IsDisposing)
                     continue;
 
                 var u = new MenuItem {Header = user.Name};
-                var track = new MenuItem {Header = "Track"};
                 var captured = user;
-                track.Click += (s, args) =>
+
+                var follow = new MenuItem {Header = "Follow"};
+                follow.Click += (s, args) =>
                 {
                     Global.CenterOn(captured);
-                    _requestRefresh = true;
+                    RequestRefresh();
                 };
+
+                var center = new MenuItem {Header = "Center", IsEnabled = captured.InGame};
+                center.Click += (s, args) =>
+                {
+                    Global.CenterOnce(captured);
+                    RequestRefresh();
+                };
+
                 var highlight = new MenuItem {Header = "Highlight", IsChecked = user.IsHighlighted};
                 highlight.Click += (s, args) =>
                 {
@@ -364,7 +389,8 @@ namespace EnhancedMap.Desktop
                     else
                         Global.HighlightesUsername.Remove(user.Name);
                 };
-                u.Items.Add(track);
+                u.Items.Add(follow);
+                u.Items.Add(center);
                 u.Items.Add(highlight);
                 usersItem.Items.Add(u);
             }
@@ -568,6 +594,14 @@ namespace EnhancedMap.Desktop
                 ChatWindow.Hide();
             else
                 ChatWindow.Show(this);
+        }
+
+        private void OnPlayersClick(object sender, RoutedEventArgs e)
+        {
+            PlayersWindow ??= new PlayersWindow();
+            PlayersWindow.Show(this);
+            PlayersWindow.Activate();
+            PlayersWindow.Refresh();
         }
 
         private void OnSettingsClick(object sender, RoutedEventArgs e)

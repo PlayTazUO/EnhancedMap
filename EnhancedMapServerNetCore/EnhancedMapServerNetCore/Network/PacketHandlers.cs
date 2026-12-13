@@ -162,6 +162,8 @@ namespace EnhancedMapServerNetCore.Network
 
             User user = UserManager.Get(client.Guid);
 
+            user.UpdatePlayerData(x, y, map, hp, stam, mana, maxhp, maxstam, maxmana, flag, ispanic, color, font, fontsize, fontStyle);
+
             user.SendToUsersInRoom(new PUserData(x, y, map, hp, stam, mana, maxhp, maxstam, maxmana, flag, ispanic, color, fontlen, font, fontsize, fontStyle, user.Name));
         }
 

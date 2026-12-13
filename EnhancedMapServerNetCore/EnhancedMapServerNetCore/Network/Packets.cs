@@ -1,4 +1,6 @@
-﻿using EnhancedMapServerNetCore.Internals;
+﻿using System.Collections.Generic;
+using System.Linq;
+using EnhancedMapServerNetCore.Internals;
 using EnhancedMapServerNetCore.Managers;
 
 namespace EnhancedMapServerNetCore.Network
@@ -88,6 +90,28 @@ namespace EnhancedMapServerNetCore.Network
             WriteBool(connected);
             WriteByte((byte) name.Length);
             WriteASCII(name);
+        }
+    }
+
+    /// <summary>
+    ///     Names of the users currently connected to the same room. Sent to a client right after a
+    ///     successful login; later joins/leaves keep arriving as <see cref="PUserConnection" />.
+    ///     Older clients ignore the unknown packet id.
+    /// </summary>
+    public sealed class PUserList : PacketWriter
+    {
+        public const int MaxUsers = 255;
+
+        public PUserList(IEnumerable<string> names) : base(0x33)
+        {
+            List<string> list = names.Where(n => !string.IsNullOrEmpty(n)).Take(MaxUsers).ToList();
+
+            WriteByte((byte) list.Count);
+            for (int i = 0; i < list.Count; i++)
+            {
+                WriteByte((byte) list[i].Length);
+                WriteASCII(list[i]);
+            }
         }
     }
 

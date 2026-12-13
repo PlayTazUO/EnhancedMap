@@ -30,6 +30,7 @@ namespace EnhancedMap.Core.Network
             Handlers.Add(0x2D, ChatMessageResponse);
             Handlers.Add(0x2F, ServerMessage);
             Handlers.Add(0x31, SharedLabel);
+            Handlers.Add(0x33, RoomUserList);
         }
 
         private PacketHandlers()
@@ -106,23 +107,39 @@ namespace EnhancedMap.Core.Network
 
             if (toremove)
             {
-                UserObject user = RenderObjectsManager.GetUser(p.ReadASCII(p.ReadByte()));
+                UserObject user = RoomUsers.Get(p.ReadASCII(p.ReadByte()));
                 SharedLabelObject label = RenderObjectsManager.Get<SharedLabelObject>().FirstOrDefault(s => s.Parent == user && s.Position.X == x && s.Position.Y == y && s.Map == map);
                 label?.Dispose();
 
-                UOClientManager.SysMessage(string.Format("[SharedLabel][{0}] Removed a shared label!", user.Name), 83);
+                if (user != null)
+                    UOClientManager.SysMessage(string.Format("[SharedLabel][{0}] Removed a shared label!", user.Name), 83);
             }
             else
             {
                 string description = p.ReadASCII(p.ReadByte());
-                string username = p.ReadASCII(p.ReadByte());
-                UserObject user = RenderObjectsManager.GetUser(username);
-                if (user == null)
-                    RenderObjectsManager.AddUser(user = new UserObject(username));
+                UserObject user = RoomUsers.Connect(p.ReadASCII(p.ReadByte()));
 
-                RenderObjectsManager.AddSharedLabel(new SharedLabelObject(user, x, y, map, description));
-                UOClientManager.SysMessage(string.Format("[SharedLabel][{0}] Added a shared label!", user.Name), 83);
+                if (user != null)
+                {
+                    RenderObjectsManager.AddSharedLabel(new SharedLabelObject(user, x, y, map, description));
+                    UOClientManager.SysMessage(string.Format("[SharedLabel][{0}] Added a shared label!", user.Name), 83);
+                }
             }
+        }
+
+        /// <summary>
+        ///     Roster of users already connected to the room, sent by the server right after a
+        ///     successful login. It is authoritative, so users that are no longer listed are dropped.
+        /// </summary>
+        private static void RoomUserList(Packet p)
+        {
+            int count = p.ReadByte();
+            var names = new List<string>(count);
+
+            for (int i = 0; i < count; i++)
+                names.Add(p.ReadASCII(p.ReadByte()));
+
+            RoomUsers.SetRoster(names);
         }
 
         private static void ProtocolChoose(Packet p)
@@ -137,11 +154,12 @@ namespace EnhancedMap.Core.Network
             int y = (short) p.ReadUShort();
             string username = p.ReadASCII(p.ReadByte());
 
-            UserObject user = RenderObjectsManager.GetUser(username);
+            UserObject user = RoomUsers.Connect(username);
             SignalObject signal = new SignalObject(x, y, Global.IsTrackedUser(user));
             RenderObjectsManager.AddSignal(signal);
 
-            UOClientManager.SysMessage(string.Format("[Alert][{0}] sends an alert!", user.Name), 83);
+            if (user != null)
+                UOClientManager.SysMessage(string.Format("[Alert][{0}] sends an alert!", user.Name), 83);
         }
 
         private static void NewLoginAccepted(Packet p)
@@ -230,9 +248,7 @@ namespace EnhancedMap.Core.Network
                 fontStyle = FontStyle.Regular;
 
             string username = p.ReadASCII(p.ReadByte());
-            UserObject user = RenderObjectsManager.GetUser(username);
-            if (user == null)
-                RenderObjectsManager.AddUser(user = new UserObject(username));
+            UserObject user = RoomUsers.Connect(username);
 
             user.UpdatePosition(x, y);
             user.Map = facet;
@@ -294,26 +310,19 @@ namespace EnhancedMap.Core.Network
             bool login = p.ReadBool();
             string username = p.ReadASCII(p.ReadByte());
 
-            UserObject user = RenderObjectsManager.GetUser(username);
-
-            if (user == null)
+            if (login)
             {
-                if (login)
-                {
+                if (!RoomUsers.Contains(username))
                     UOClientManager.SysMessage("[Login][" + username + "]: Connected.", 83);
-                    RenderObjectsManager.AddUser(new UserObject(username));
-                }
+
+                RoomUsers.Connect(username);
             }
             else
             {
-                if (!login)
-                {
-                    if (Global.TrackedUser != null && Global.TrackedUser == user)
-                        Global.TrackedUser = null;
-
+                if (RoomUsers.Contains(username))
                     UOClientManager.SysMessage("[Logout][" + username + "]: Disconnected.", 83);
-                    user.Dispose();
-                }
+
+                RoomUsers.Disconnect(username);
             }
         }
 

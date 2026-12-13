@@ -20,11 +20,14 @@ namespace EnhancedMap.Desktop.Controls
     /// </summary>
     public class MapView : Control
     {
+        private static readonly Cursor CrossCursor = new Cursor(StandardCursorType.Cross);
+        private static readonly Cursor DragCursor = new Cursor(StandardCursorType.SizeAll);
+
         private SKBitmap _surface;
         private WriteableBitmap _bitmap;
 
         private bool _dragging;
-        private Avalonia.Point _pointClicked;
+        private IPointer _dragPointer;
         private Avalonia.Point _lastScroll;
 
         private PixelSize _lastPixelSize;
@@ -33,7 +36,7 @@ namespace EnhancedMap.Desktop.Controls
         {
             ClipToBounds = true;
             Focusable = true;
-            Cursor = new Cursor(StandardCursorType.Cross);
+            Cursor = CrossCursor;
 
             PointerMoved += OnPointerMoved;
             PointerPressed += OnPointerPressed;
@@ -42,6 +45,12 @@ namespace EnhancedMap.Desktop.Controls
             PointerEntered += (s, e) => MouseManager.IsEnter = true;
             PointerExited += (s, e) => MouseManager.IsEnter = false;
         }
+
+        /// <summary>
+        ///     True while the user is panning with a held mouse button. The host uses this to keep
+        ///     the follow timer from moving the view underneath an in-progress drag.
+        /// </summary>
+        public bool IsDragging => _dragging;
 
         /// <summary>Raised when the user requests a signal (Ctrl+G).</summary>
         public event Action SignalRequested;
@@ -99,6 +108,11 @@ namespace EnhancedMap.Desktop.Controls
 
         private void OnPointerWheelChanged(object sender, PointerWheelEventArgs e)
         {
+            // Zooming mid-drag would rescale every remaining pan delta, so ignore the wheel while
+            // a pan is in progress.
+            if (_dragging)
+                return;
+
             Global.ChangeZoom(e.Delta.Y < 0);
             InvalidateVisual();
         }
@@ -106,31 +120,58 @@ namespace EnhancedMap.Desktop.Controls
         private void OnPointerPressed(object sender, PointerPressedEventArgs e)
         {
             Focus();
+
             var pt = e.GetCurrentPoint(this);
-            var pos = pt.Position;
+            var props = pt.Properties;
 
-            if (pt.Properties.IsLeftButtonPressed)
-                MouseManager.LeftIsPressed = true;
-            else if (pt.Properties.IsRightButtonPressed)
-                MouseManager.RightIsPressed = true;
+            MouseManager.LeftIsPressed = props.IsLeftButtonPressed;
+            MouseManager.RightIsPressed = props.IsRightButtonPressed;
 
-            if (MouseManager.LeftIsPressed || pt.Properties.IsMiddleButtonPressed)
-            {
-                _dragging = true;
-                Cursor = new Cursor(StandardCursorType.SizeAll);
-                _lastScroll = pos;
-            }
+            if (!props.IsLeftButtonPressed && !props.IsMiddleButtonPressed)
+                return;
+
+            BeginDrag(e.Pointer, pt.Position);
         }
 
         private void OnPointerReleased(object sender, PointerReleasedEventArgs e)
         {
-            _dragging = false;
-            Cursor = new Cursor(StandardCursorType.Cross);
+            var props = e.GetCurrentPoint(this).Properties;
+            MouseManager.LeftIsPressed = props.IsLeftButtonPressed;
+            MouseManager.RightIsPressed = props.IsRightButtonPressed;
 
-            if (e.InitialPressMouseButton == MouseButton.Left)
-                MouseManager.LeftIsPressed = false;
-            else if (e.InitialPressMouseButton == MouseButton.Right)
-                MouseManager.RightIsPressed = false;
+            EndDrag(true);
+        }
+
+        protected override void OnPointerCaptureLost(PointerCaptureLostEventArgs e)
+        {
+            EndDrag(false);
+            base.OnPointerCaptureLost(e);
+        }
+
+        private void BeginDrag(IPointer pointer, Avalonia.Point position)
+        {
+            _dragging = true;
+            _dragPointer = pointer;
+            _lastScroll = position;
+            Cursor = DragCursor;
+
+            // Keep receiving moves and the button-up even when the pointer leaves the control.
+            pointer.Capture(this);
+        }
+
+        private void EndDrag(bool releasePointer)
+        {
+            IPointer pointer = _dragPointer;
+            _dragPointer = null;
+
+            if (pointer != null && releasePointer)
+                pointer.Capture(null);
+
+            if (!_dragging)
+                return;
+
+            _dragging = false;
+            Cursor = CrossCursor;
         }
 
         private void OnPointerMoved(object sender, PointerEventArgs e)
@@ -141,38 +182,53 @@ namespace EnhancedMap.Desktop.Controls
             bool leftDown = props.IsLeftButtonPressed;
             bool middleDown = props.IsMiddleButtonPressed;
 
-            if (leftDown || middleDown)
+            MouseManager.LeftIsPressed = leftDown;
+            MouseManager.RightIsPressed = props.IsRightButtonPressed;
+
+            // Only pan for a drag this control actually started (BeginDrag always latches
+            // _lastScroll). A move with a button held but no matching press - for example after the
+            // app lost the mouse-up or the pointer was captured elsewhere - must not be treated as
+            // a drag, otherwise the stale _lastScroll produces one huge jump.
+            if (_dragging)
             {
-                if (!Global.FreeView)
-                    Global.FreeView = true;
+                if (leftDown || middleDown)
+                {
+                    Pan(pos);
+                    return;
+                }
 
-                int x = (int) pos.X;
-                int y = (int) pos.Y;
-
-                float scrollX = (float) (_lastScroll.X - x);
-                float scrollY = (float) (_lastScroll.Y - y);
-
-                (scrollX, scrollY) = EnhancedMap.Core.Geometry.RotatePoint(scrollX, scrollY, 1f, -1, Global.Angle);
-
-                Global.X += scrollX / Global.Zoom;
-                Global.Y += scrollY / Global.Zoom;
-
-                ClampPosition();
-                _lastScroll = pos;
-                InvalidateVisual();
+                EndDrag(true);
             }
-            else
-            {
-                int x = (int) pos.X - (int) Bounds.Width / 2;
-                int y = (int) pos.Y - (int) Bounds.Height / 2;
 
-                (x, y) = EnhancedMap.Core.Geometry.RotatePoint(x, y, 1f / Global.Zoom, -1, Global.Angle);
+            int x = (int) pos.X - (int) Bounds.Width / 2;
+            int y = (int) pos.Y - (int) Bounds.Height / 2;
 
-                x += (int) Global.X;
-                y += (int) Global.Y;
-                MouseManager.Location = new Position((short) x, (short) y);
-                InvalidateVisual();
-            }
+            (x, y) = EnhancedMap.Core.Geometry.RotatePoint(x, y, 1f / Global.Zoom, -1, Global.Angle);
+
+            x += (int) Global.X;
+            y += (int) Global.Y;
+            MouseManager.Location = new Position((short) x, (short) y);
+            InvalidateVisual();
+        }
+
+        private void Pan(Avalonia.Point position)
+        {
+            if (!Global.FreeView)
+                Global.FreeView = true;
+
+            // Use the exact pointer position (not a truncated int) or the discarded fraction is
+            // re-applied on every move event, which makes the map drift away from the cursor.
+            float scrollX = (float) (_lastScroll.X - position.X);
+            float scrollY = (float) (_lastScroll.Y - position.Y);
+
+            (scrollX, scrollY) = EnhancedMap.Core.Geometry.RotatePoint(scrollX, scrollY, 1f, -1, Global.Angle);
+
+            Global.X += scrollX / Global.Zoom;
+            Global.Y += scrollY / Global.Zoom;
+
+            ClampPosition();
+            _lastScroll = position;
+            InvalidateVisual();
         }
 
         private static void ClampPosition()

@@ -26,7 +26,7 @@ namespace EnhancedMap.Core.Network
 
             SocketClient.Disconnected += (sender, e) =>
             {
-                RenderObjectsManager.Get<UserObject>().ToList().ForEach(s => s.Dispose());
+                RoomUsers.Clear();
                 RenderObjectsManager.Get<SharedLabelObject>().ToList().ForEach(s => s.Dispose());
             };
 

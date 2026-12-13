@@ -33,9 +33,7 @@ namespace EnhancedMap.Core
         {
             SocketClient.Disconnected += (sender, e) =>
             {
-                UserObject[] users = Get<UserObject>();
-                for (int i = 0; i < users.Length; i++)
-                    users[i].Dispose();
+                RenderObjectsManager.Get<SharedLabelObject>().ToList().ForEach(s => s.Dispose());
             };
         }
 

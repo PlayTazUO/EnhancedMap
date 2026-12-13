@@ -210,7 +210,10 @@ namespace EnhancedMapServerNetCore.Managers
 
             session.Send(new PLoginResponse(account.AccountLevel, account.Name, account.Room.Name));
             User user = UserManager.Get(session.Guid);
-            user.SendToUsersInRoom(new PUserConnection(username, true));
+
+            // UserManager.InsertIntoRoom already announced this join to the rest of the room.
+            // The new client only needs the roster of users that are already here.
+            user.SendRoomUserList();
             user.RequestSharedLabels();
 
             return true;

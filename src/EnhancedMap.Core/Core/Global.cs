@@ -151,6 +151,24 @@ namespace EnhancedMap.Core
             SettingsCollection["centeruser"] = user?.Name ?? string.Empty;
         }
 
+        /// <summary>
+        ///     Moves the view to the user's last known position without following them. Does nothing
+        ///     while the user never sent a position update.
+        /// </summary>
+        public static void CenterOnce(UserObject user)
+        {
+            if (user == null || !user.InGame)
+                return;
+
+            TrackedUser = null;
+            SettingsCollection["centeruser"] = string.Empty;
+            FreeView = true;
+
+            Facet = user.Map;
+            X = user.Position.X;
+            Y = user.Position.Y;
+        }
+
         /// <summary>Re-applies the remembered center user once it connects.</summary>
         public static void TryAutoCenter(UserObject user)
         {
