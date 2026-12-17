@@ -9,6 +9,7 @@ using EnhancedMapServerNetCore.Internals;
 using EnhancedMapServerNetCore.Logging;
 using EnhancedMapServerNetCore.Managers;
 using EnhancedMapServerNetCore.Network;
+using EnhancedMapServerNetCore.Web;
 
 namespace EnhancedMapServerNetCore
 {
@@ -117,30 +118,54 @@ namespace EnhancedMapServerNetCore
             IsRunning = true;
             ServerInizialized.Raise();
 
+            SetupManager.Setup();
+
             if (RoomManager.Get("General") == null)
                 RoomManager.Add(new Room("General", "general"));
 
-            SetupManager.Setup();
 
+            WebDashboard webDashboard = null;
 
-            using (Server = new Server(SettingsManager.Configuration))
+            try
             {
-                ServerHandler serverHandler = _serverHandler = new ServerHandler(Server);
-                SaveManager.Init();
-                ConsoleManager.Init();
-
-                while (IsRunning)
+                using (Server = new Server(SettingsManager.Configuration))
                 {
-                    _waitHandle.WaitOne(1);
+                    ServerHandler serverHandler = _serverHandler = new ServerHandler(Server);
+                    SaveManager.Init();
+                    ConsoleManager.Init();
 
-                    CoroutineManager.Update();
+                    if (SettingsManager.Configuration.WebDashboardEnabled)
+                    {
+                        try
+                        {
+                            webDashboard = new WebDashboard(SettingsManager.Configuration.WebDashboardPort);
+                            webDashboard.Start();
+                        }
+                        catch (Exception ex)
+                        {
+                            Log.Message(LogTypes.Error, "Unable to start web dashboard: " + ex.Message);
+                            webDashboard?.Dispose();
+                            webDashboard = null;
+                        }
+                    }
 
-                    serverHandler.Slice();
+                    while (IsRunning)
+                    {
+                        _waitHandle.WaitOne(1);
 
-                    Server.Flush();
-                    Server.CheckSessionsAlive();
-                    Server.ReleaseDisposed();
+                        CoroutineManager.Update();
+
+                        serverHandler.Slice();
+
+                        Server.Flush();
+                        Server.CheckSessionsAlive();
+                        Server.ReleaseDisposed();
+                    }
                 }
+            }
+            finally
+            {
+                webDashboard?.Dispose();
             }
 
             Log.Message(LogTypes.Info, "Server closed.");

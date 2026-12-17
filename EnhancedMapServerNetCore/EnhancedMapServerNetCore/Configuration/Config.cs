@@ -24,9 +24,9 @@ namespace EnhancedMapServerNetCore.Configuration
             if (Port < IPEndPoint.MinPort || Port > IPEndPoint.MaxPort)
                 Port = 8887;
 
-            KickTimer = Convert.ToUInt32(Utility.GetText(set["kicktimer"], "5"));
+            KickTimer = Convert.ToUInt32(Utility.GetText(set["kicktimer"], "15"));
             if (KickTimer <= 0)
-                KickTimer = 5;
+                KickTimer = 15;
 
             int cred = Convert.ToInt32(Utility.GetText(set["credentialssystem"], "0"));
             if (cred == 0 || cred == 1)
@@ -35,15 +35,23 @@ namespace EnhancedMapServerNetCore.Configuration
             MaxSimultaneConnections = Convert.ToUInt16(Utility.GetText(set["maxsimultaneconnections"], "10"));
             MaxActiveConnections = Convert.ToUInt16(Utility.GetText(set["maxactiveconnections"], "1000"));
             AutoCreateAccounts = Convert.ToBoolean(Utility.GetText(set["autocreateaccounts"], "false"));
+            WebDashboardEnabled = Convert.ToBoolean(Utility.GetText(set["webdashboardenabled"], "false"));
+
+            ushort dashboardPort = Convert.ToUInt16(Utility.GetText(set["webdashboardport"], "8888"));
+            if (dashboardPort < 1)
+                dashboardPort = 8888;
+            WebDashboardPort = dashboardPort;
         }
 
 
         public ushort Port { get; set; } = 8887;
-        public uint KickTimer { get; set; } = 5;
+        public uint KickTimer { get; set; } = 15;
         public CREDENTIAL_SYSTEM CredentialsSystem { get; set; }
         public ushort MaxSimultaneConnections { get; set; } = 10;
         public ushort MaxActiveConnections { get; set; } = 1000;
         public bool AutoCreateAccounts { get; set; }
+        public bool WebDashboardEnabled { get; set; }
+        public ushort WebDashboardPort { get; set; } = 8888;
 
 
         public void Save(XmlWriter writer)
@@ -56,6 +64,8 @@ namespace EnhancedMapServerNetCore.Configuration
             writer.WriteElementString("maxsimultaneconnections", MaxSimultaneConnections.ToString());
             writer.WriteElementString("maxactiveconnections", MaxActiveConnections.ToString());
             writer.WriteElementString("autocreateaccounts", AutoCreateAccounts.ToString());
+            writer.WriteElementString("webdashboardenabled", WebDashboardEnabled.ToString());
+            writer.WriteElementString("webdashboardport", WebDashboardPort.ToString());
 
             writer.WriteEndElement();
         }

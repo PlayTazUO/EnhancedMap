@@ -4,6 +4,7 @@ using System.Net;
 using EnhancedMapServerNetCore.Configuration;
 using EnhancedMapServerNetCore.Internals;
 using EnhancedMapServerNetCore.Logging;
+using EnhancedMapServerNetCore.Web;
 
 namespace EnhancedMapServerNetCore.Managers
 {
@@ -52,7 +53,24 @@ namespace EnhancedMapServerNetCore.Managers
             Log.Flush();
 
             Console.WriteLine();
-            Console.WriteLine("Some configuration files are missing. Please answer the following questions.");
+            Console.WriteLine("Some configuration files are missing. How would you like to configure the server?");
+            Console.WriteLine("  1) CLI     - answer questions in this console");
+            Console.WriteLine("  2) Browser - use a temporary local web page");
+            Console.Write("Setup mode [1]: ");
+            string modeInput = Console.ReadLine();
+            bool useBrowser = modeInput != null && (modeInput.Trim() == "2" || modeInput.Trim().Equals("browser", StringComparison.OrdinalIgnoreCase));
+            Console.WriteLine();
+
+            if (useBrowser)
+            {
+                if (BrowserSetup.Run(serverMissing, roomsMissing, accountsMissing))
+                    return;
+
+                Console.WriteLine("Falling back to CLI setup...");
+                Console.WriteLine();
+            }
+
+            Console.WriteLine("Please answer the following questions.");
             Console.WriteLine("Press Enter to accept the default shown between [ ].");
             Console.WriteLine();
 
@@ -95,6 +113,11 @@ namespace EnhancedMapServerNetCore.Managers
                 "Max active connections", config.MaxActiveConnections, 1, ushort.MaxValue);
             config.AutoCreateAccounts = ReadBool(
                 "Auto-create accounts on first connect", config.AutoCreateAccounts);
+            config.WebDashboardEnabled = ReadBool(
+                "Enable web-based dashboard while running", config.WebDashboardEnabled);
+            if (config.WebDashboardEnabled)
+                config.WebDashboardPort = ReadUShort(
+                    "Web dashboard port", config.WebDashboardPort, 1, 65535);
 
             Console.WriteLine();
         }

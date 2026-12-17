@@ -1,5 +1,6 @@
 ﻿using System;
 using System.Collections.Concurrent;
+using System.Collections.Generic;
 using System.Linq;
 using EnhancedMapServerNetCore.Internals;
 using EnhancedMapServerNetCore.Logging;
@@ -10,6 +11,8 @@ namespace EnhancedMapServerNetCore.Managers
     public static class UserManager
     {
         private static readonly ConcurrentDictionary<Guid, User> _users = new ConcurrentDictionary<Guid, User>();
+
+        public static ICollection<User> Users => _users.Values;
 
         public static User Get(Guid guid)
         {

@@ -121,22 +121,52 @@ by default.
 ### 2. First run — interactive setup
 
 On first launch, if `Data/Server.xml`, `Data/Rooms.xml` or `Data/Accounts.xml` are missing,
-the server walks you through setup. Press **Enter** to accept any value shown between `[ ]`:
+the server asks whether to configure it from the **CLI** or a temporary **Browser** setup page:
+
+- **CLI setup** — answer the questions in the console. Press **Enter** to accept any value
+  shown between `[ ]`.
+- **Browser setup** — the server starts a temporary local page and prints its URL and a
+  one-time setup password in the console. Open the URL, enter the password, and fill in the
+  same settings in your browser. The temporary page shuts down once the configuration is saved.
+
+Both modes collect:
 
 - **Server settings** — port, kick timer (relog cooldown, seconds), credentials system
   (`0` = username + password, `1` = password only), max simultaneous connections per user,
-  max active connections, and whether to auto-create accounts on first connect.
+  max active connections, whether to auto-create accounts on first connect, and whether to
+  enable the optional web-based dashboard while the server runs (plus its port, default
+  `8888`).
 - **Room settings** — room name (default `General`) and, in password-only mode, a room
   password.
 - **Administrator account** — username, password, access level
   (`0` = Normal, `1` = RoomAdmin, `2` = ServerAdmin) and room.
 
 The configuration is written to the `Data/` folder and the server starts. Add more users and
-rooms later with the console commands below, or by electing to auto-create accounts.
+rooms later with the console commands below, through the web dashboard if enabled, or by
+electing to auto-create accounts.
 
 > If the server is started non-interactively (with `-headless`, or when the console input is
 > redirected), it skips the prompts and uses safe defaults: port 8887, a `General` room, and
 > no accounts. In that case create at least one account with `/adduser` (see below).
+
+### 2b. Optional web dashboard
+
+If the web dashboard is enabled (during setup, in the settings tab of the dashboard, or with
+`/settings webdashboardenabled true` + `/settings webdashboardport <port>`), it listens on the
+configured port while the server runs. Each time the server starts it generates a fresh random
+**dashboard password** and prints it in the console, along with the URL:
+
+```
+Web dashboard: http://localhost:8888/  (or http://<server-ip>:8888/)
+Dashboard password: <generated password>
+```
+
+Open the URL in a browser and enter that password. The dashboard lets you view and edit all
+server settings, see and moderate online users (kick/ban/broadcast a message), and manage
+rooms and accounts (add/remove, passwords, rooms, levels, ban/enable). It is lightweight and
+served by the server itself with no extra dependencies; the password changes on every restart.
+The dashboard is reachable from other machines on the configured port, so protect it with a
+firewall if needed and use only the generated password.
 
 ### 3. Console commands
 
@@ -176,7 +206,7 @@ A crash is written to `crash.txt` in the current directory.
 
 | Path | Contents |
 | --- | --- |
-| `Data/Server.xml` | Server settings (port, timers, connection limits, credentials system). |
+| `Data/Server.xml` | Server settings (port, timers, connection limits, credentials system, web dashboard enabled/port). |
 | `Data/Rooms.xml` | Rooms and their passwords. |
 | `Data/Accounts.xml` | Accounts (username, password, room, level). |
 | `Backup/` | Automatic backups of the above. |

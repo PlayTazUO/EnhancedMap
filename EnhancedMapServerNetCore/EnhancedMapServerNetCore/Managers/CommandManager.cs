@@ -112,6 +112,8 @@ namespace EnhancedMapServerNetCore.Managers
                 SendTo(user, $"  maxsimultaneconnections = {c.MaxSimultaneConnections}");
                 SendTo(user, $"  maxactiveconnections = {c.MaxActiveConnections}");
                 SendTo(user, $"  autocreateaccounts = {c.AutoCreateAccounts}");
+                SendTo(user, $"  webdashboardenabled = {c.WebDashboardEnabled}");
+                SendTo(user, $"  webdashboardport = {c.WebDashboardPort}");
                 return;
             }
 
@@ -138,6 +140,12 @@ namespace EnhancedMapServerNetCore.Managers
                         break;
                     case "autocreateaccounts":
                         SendTo(user, "autocreateaccounts = " + c.AutoCreateAccounts);
+                        break;
+                    case "webdashboardenabled":
+                        SendTo(user, "webdashboardenabled = " + c.WebDashboardEnabled);
+                        break;
+                    case "webdashboardport":
+                        SendTo(user, "webdashboardport = " + c.WebDashboardPort);
                         break;
                     default:
                         SendTo(user, $"Unknown setting '{key}'.");
@@ -214,6 +222,28 @@ namespace EnhancedMapServerNetCore.Managers
                     }
                     else
                         SendTo(user, "Invalid value (use true/false, yes/no, on/off or 1/0).");
+
+                    break;
+
+                case "webdashboardenabled":
+                    if (TryParseBool(value, out bool dashboardEnabled))
+                    {
+                        c.WebDashboardEnabled = dashboardEnabled;
+                        SendTo(user, "webdashboardenabled set to " + dashboardEnabled + " (restart required).");
+                    }
+                    else
+                        SendTo(user, "Invalid value (use true/false, yes/no, on/off or 1/0).");
+
+                    break;
+
+                case "webdashboardport":
+                    if (ushort.TryParse(value, out ushort dashboardPort) && dashboardPort >= 1)
+                    {
+                        c.WebDashboardPort = dashboardPort;
+                        SendTo(user, "webdashboardport set to " + dashboardPort + " (restart required).");
+                    }
+                    else
+                        SendTo(user, "Invalid port.");
 
                     break;
 
