@@ -24,10 +24,17 @@ namespace EnhancedMapServerNetCore.Web
             input:focus, select:focus, textarea:focus { outline:2px solid var(--accent2); outline-offset:0; border-color:var(--accent2); }
             input[type=checkbox] { width:auto; accent-color:var(--accent); }
             label { display:block; color:var(--muted); font-size:12px; margin-bottom:5px; }
+            .label-line { display:flex; align-items:center; gap:6px; margin-bottom:5px; }
+            .label-line label { margin:0; }
+            .tip { position:relative; display:inline-flex; align-items:center; justify-content:center; width:16px; height:16px; border-radius:50%; border:1px solid var(--border); background:var(--panel2); color:var(--muted); font-size:11px; font-weight:700; line-height:1; cursor:help; flex:0 0 auto; }
+            .tip:hover, .tip:focus { color:var(--text); border-color:var(--accent); outline:none; }
+            .tip .bubble { display:none; position:absolute; left:50%; bottom:calc(100% + 8px); transform:translateX(-50%); width:max-content; max-width:270px; padding:8px 10px; background:#0b0f13; color:var(--text); border:1px solid var(--accent2); border-radius:6px; font-size:12px; font-weight:400; line-height:1.45; white-space:normal; text-align:left; box-shadow:0 8px 24px rgba(0,0,0,.45); z-index:30; pointer-events:none; }
+            .tip:hover .bubble, .tip:focus .bubble { display:block; }
             .grid { display:grid; grid-template-columns:repeat(auto-fit, minmax(210px, 1fr)); gap:14px; }
             .field { min-width:0; }
             .check { display:flex; align-items:center; gap:9px; color:var(--text); padding-top:22px; }
             .check label { margin:0; color:var(--text); font-size:14px; }
+            .check .tip { margin-left:-4px; }
             .hint { color:var(--muted); font-size:12px; margin-top:8px; line-height:1.45; }
             .error { color:var(--danger); min-height:18px; margin-top:10px; font-size:13px; }
             .success { color:var(--ok); }
@@ -97,30 +104,32 @@ namespace EnhancedMapServerNetCore.Web
                   <div id="serverCard" class="card">
                     <h2>Server settings</h2>
                     <div class="grid">
-                      <div class="field"><label for="port">Server port</label><input id="port" type="number" min="1" max="65535" value="8887" required></div>
-                      <div class="field"><label for="kickTimer">Kick timer (seconds)</label><input id="kickTimer" type="number" min="1" value="15" required></div>
-                      <div class="field"><label for="credentialsSystem">Credentials system</label><select id="credentialsSystem"><option value="0">Username + password</option><option value="1">Password only</option></select></div>
-                      <div class="field"><label for="maxSimultaneous">Max simultaneous connections per user</label><input id="maxSimultaneous" type="number" min="1" max="65535" value="10" required></div>
-                      <div class="field"><label for="maxActive">Max active connections</label><input id="maxActive" type="number" min="1" max="65535" value="1000" required></div>
-                      <div class="field check"><input id="autoCreate" type="checkbox"><label for="autoCreate">Auto-create accounts on first connect</label></div>
+                      <div class="field"><div class="label-line"><label for="port">Server port</label><span class="tip" tabindex="0">?<span class="bubble">TCP port the server listens on for EnhancedMap clients. Changing it requires a server restart. Default: 8887.</span></span></div><input id="port" type="number" min="1" max="65535" value="8887" required></div>
+                      <div class="field"><div class="label-line"><label for="kickTimer">Kick timer (seconds)</label><span class="tip" tabindex="0">?<span class="bubble">Seconds a kicked user must wait before they can reconnect. Bans are permanent until the account is re-enabled.</span></span></div><input id="kickTimer" type="number" min="1" value="15" required></div>
+                      <div class="field"><div class="label-line"><label for="credentialsSystem">Credentials system</label><span class="tip" tabindex="0">?<span class="bubble">How users log in: username + password per account, or password only where each room has its own password.</span></span></div><select id="credentialsSystem"><option value="0">Username + password</option><option value="1">Password only</option></select></div>
+                      <div class="field"><div class="label-line"><label for="maxSimultaneous">Max simultaneous connections per user</label><span class="tip" tabindex="0">?<span class="bubble">Maximum number of simultaneous connections allowed for a single user. The default is fine for most servers.</span></span></div><input id="maxSimultaneous" type="number" min="1" max="65535" value="10" required></div>
+                      <div class="field"><div class="label-line"><label for="maxActive">Max active connections</label><span class="tip" tabindex="0">?<span class="bubble">Maximum number of clients connected to the server at the same time. Connections over this limit are rejected.</span></span></div><input id="maxActive" type="number" min="1" max="65535" value="1000" required></div>
+                      <div class="field check"><input id="autoCreate" type="checkbox"><label for="autoCreate">Auto-create accounts on first connect</label><span class="tip" tabindex="0">?<span class="bubble">Automatically create a Normal account when an unknown username connects for the first time. The account joins the requested room, or 'General' if it does not exist.</span></span></div>
+                      <div class="field check"><input id="allowRoomCreation" type="checkbox"><label for="allowRoomCreation">Allow users to create rooms on login</label><span class="tip" tabindex="0">?<span class="bubble">Let users create a room by joining a room name that does not exist yet. The first non-admin creator becomes that room's RoomAdmin.</span></span></div>
+                      <div class="field check"><input id="autoPruneRooms" type="checkbox" checked><label for="autoPruneRooms">Automatically prune empty non-admin rooms on save</label><span class="tip" tabindex="0">?<span class="bubble">Automatically delete empty rooms created by non-admin users when rooms are saved. The 'General' room and admin-created rooms are never removed.</span></span></div>
                     </div>
                   </div>
 
                   <div id="roomCard" class="card">
                     <h2>Room settings</h2>
                     <div class="grid">
-                      <div class="field"><label for="roomName">Room name</label><input id="roomName" type="text" value="General" required></div>
-                      <div class="field"><label for="roomPassword">Room password (password-only mode)</label><input id="roomPassword" type="password" value="" autocomplete="new-password"></div>
+                      <div class="field"><div class="label-line"><label for="roomName">Room name</label><span class="tip" tabindex="0">?<span class="bubble">Name of the initial room. Users join this room by default. Default: General.</span></span></div><input id="roomName" type="text" value="General" required></div>
+                      <div class="field"><div class="label-line"><label for="roomPassword">Room password (password-only mode)</label><span class="tip" tabindex="0">?<span class="bubble">Password required to join this room. Only used when the credentials system is set to password only.</span></span></div><input id="roomPassword" type="password" value="" autocomplete="new-password"></div>
                     </div>
                   </div>
 
                   <div id="adminCard" class="card">
                     <h2>Administrator account</h2>
                     <div class="grid">
-                      <div class="field"><label for="adminUsername">Username (max 16 chars)</label><input id="adminUsername" type="text" maxlength="16" required></div>
-                      <div class="field"><label for="adminPassword">Password (max 16 chars)</label><input id="adminPassword" type="password" maxlength="16" autocomplete="new-password" required></div>
-                      <div class="field"><label for="adminLevel">Account level</label><select id="adminLevel"><option value="0">Normal</option><option value="1">RoomAdmin</option><option value="2" selected>ServerAdmin</option></select></div>
-                      <div class="field"><label for="adminRoom">Room</label><input id="adminRoom" type="text" value="General" list="roomList" required><datalist id="roomList"></datalist></div>
+                      <div class="field"><div class="label-line"><label for="adminUsername">Username (max 16 chars)</label><span class="tip" tabindex="0">?<span class="bubble">Login name for the administrator account (max 16 chars, no spaces or the characters &lt; &gt; : " / \ | ? *).</span></span></div><input id="adminUsername" type="text" maxlength="16" required></div>
+                      <div class="field"><div class="label-line"><label for="adminPassword">Password (max 16 chars)</label><span class="tip" tabindex="0">?<span class="bubble">Password for the administrator account (max 16 chars, no spaces or the characters &lt; &gt; : " / \ | ? *).</span></span></div><input id="adminPassword" type="password" maxlength="16" autocomplete="new-password" required></div>
+                      <div class="field"><div class="label-line"><label for="adminLevel">Account level</label><span class="tip" tabindex="0">?<span class="bubble">0 = Normal (regular user), 1 = RoomAdmin (manage own room), 2 = ServerAdmin (manage the whole server).</span></span></div><select id="adminLevel"><option value="0">Normal</option><option value="1">RoomAdmin</option><option value="2" selected>ServerAdmin</option></select></div>
+                      <div class="field"><div class="label-line"><label for="adminRoom">Room</label><span class="tip" tabindex="0">?<span class="bubble">Room the administrator account belongs to. It must be an existing room, or the room created above.</span></span></div><input id="adminRoom" type="text" value="General" list="roomList" required><datalist id="roomList"></datalist></div>
                     </div>
                     <div class="hint">Usernames and passwords cannot contain whitespace or the characters &lt; &gt; : " / \ | ? *</div>
                   </div>
@@ -128,10 +137,11 @@ namespace EnhancedMapServerNetCore.Web
                   <div class="card">
                     <h2>Web dashboard</h2>
                     <div class="grid">
-                      <div class="field check"><input id="webDashboardEnabled" type="checkbox"><label for="webDashboardEnabled">Enable web-based dashboard while running</label></div>
-                      <div class="field"><label for="webDashboardPort">Dashboard port</label><input id="webDashboardPort" type="number" min="1" max="65535" value="8888" required></div>
+                      <div class="field check"><input id="webDashboardEnabled" type="checkbox"><label for="webDashboardEnabled">Enable web-based dashboard while running</label><span class="tip" tabindex="0">?<span class="bubble">Run the built-in web dashboard while the server is running. A new dashboard password is printed in the console on each start.</span></span></div>
+                      <div class="field"><div class="label-line"><label for="webDashboardIp">Dashboard IP</label><span class="tip" tabindex="0">?<span class="bubble">IP address the dashboard listens on. Use 0.0.0.0 for all interfaces or 127.0.0.1 for local access only.</span></span></div><input id="webDashboardIp" type="text" value="0.0.0.0" required></div>
+                      <div class="field"><div class="label-line"><label for="webDashboardPort">Dashboard port</label><span class="tip" tabindex="0">?<span class="bubble">Port the web dashboard listens on. Default: 8888. Requires a server restart to change.</span></span></div><input id="webDashboardPort" type="number" min="1" max="65535" value="8888" required></div>
                     </div>
-                    <div class="hint">When enabled, a password for the dashboard is generated and printed in the server console each time the server starts.</div>
+                    <div class="hint">Use 0.0.0.0 to listen on all interfaces or 127.0.0.1 for local access only. When enabled, a password for the dashboard is generated and printed in the server console each time the server starts.</div>
                   </div>
 
                   <div id="setupError" class="error"></div>
@@ -173,10 +183,13 @@ namespace EnhancedMapServerNetCore.Web
                 $('maxSimultaneous').value = o.maxSimultaneousConnections;
                 $('maxActive').value = o.maxActiveConnections;
                 $('autoCreate').checked = o.autoCreateAccounts;
+                $('allowRoomCreation').checked = o.allowRoomCreation;
+                $('autoPruneRooms').checked = o.autoPruneRooms;
                 $('roomName').value = o.roomName;
                 $('adminRoom').value = o.needsRooms ? o.roomName : (o.rooms[0] || o.roomName);
                 $('roomList').innerHTML = (o.rooms || []).map(r => `<option value="${r.replace(/&/g,'&amp;').replace(/"/g,'&quot;').replace(/</g,'&lt;').replace(/>/g,'&gt;')}"></option>`).join('');
                 $('webDashboardEnabled').checked = o.webDashboardEnabled;
+                $('webDashboardIp').value = o.webDashboardIp;
                 $('webDashboardPort').value = o.webDashboardPort;
                 if (!o.needsServer) hideCard('serverCard');
                 if (!o.needsRooms) hideCard('roomCard');
@@ -216,6 +229,8 @@ namespace EnhancedMapServerNetCore.Web
                 maxSimultaneousConnections: parseInt($('maxSimultaneous').value, 10),
                 maxActiveConnections: parseInt($('maxActive').value, 10),
                 autoCreateAccounts: $('autoCreate').checked,
+                allowRoomCreation: $('allowRoomCreation').checked,
+                autoPruneRooms: $('autoPruneRooms').checked,
                 roomName: $('roomName').value,
                 roomPassword: $('roomPassword').value,
                 adminUsername: $('adminUsername').value,
@@ -223,6 +238,7 @@ namespace EnhancedMapServerNetCore.Web
                 adminLevel: parseInt($('adminLevel').value, 10),
                 adminRoom: $('adminRoom').value,
                 webDashboardEnabled: $('webDashboardEnabled').checked,
+                webDashboardIp: $('webDashboardIp').value.trim(),
                 webDashboardPort: parseInt($('webDashboardPort').value, 10)
               };
               try {
@@ -271,6 +287,7 @@ namespace EnhancedMapServerNetCore.Web
                 <div class="right">
                   <span id="refreshLabel" class="muted">Loading...</span>
                   <button class="secondary small" id="saveAllBtn">Save all data</button>
+                  <button class="danger small" id="shutdownBtn">Save &amp; shut down</button>
                   <button class="secondary small" id="logoutBtn">Log out</button>
                 </div>
               </header>
@@ -303,7 +320,7 @@ namespace EnhancedMapServerNetCore.Web
                   <div class="card">
                     <h2>Broadcast message</h2>
                     <form id="broadcastForm" class="inline-form">
-                      <div class="field"><label for="broadcastMessage">Message to all connected users</label><input id="broadcastMessage" type="text" maxlength="200" required></div>
+                      <div class="field"><div class="label-line"><label for="broadcastMessage">Message to all connected users</label><span class="tip" tabindex="0">?<span class="bubble">Message shown to every connected user. Max 200 characters.</span></span></div><input id="broadcastMessage" type="text" maxlength="200" required></div>
                       <button type="submit">Send</button>
                     </form>
                   </div>
@@ -322,8 +339,8 @@ namespace EnhancedMapServerNetCore.Web
                   <div class="card">
                     <h2>Add room</h2>
                     <form id="addRoomForm" class="inline-form">
-                      <div class="field"><label for="newRoomName">Room name</label><input id="newRoomName" type="text" required></div>
-                      <div class="field"><label for="newRoomPassword">Password (optional)</label><input id="newRoomPassword" type="password" autocomplete="new-password"></div>
+                      <div class="field"><div class="label-line"><label for="newRoomName">Room name</label><span class="tip" tabindex="0">?<span class="bubble">Name for the new room (max 64 chars).</span></span></div><input id="newRoomName" type="text" required></div>
+                      <div class="field"><div class="label-line"><label for="newRoomPassword">Password (optional)</label><span class="tip" tabindex="0">?<span class="bubble">Optional room password used in password-only credentials mode. Must be unique across rooms.</span></span></div><input id="newRoomPassword" type="password" autocomplete="new-password"></div>
                       <button type="submit">Add room</button>
                     </form>
                   </div>
@@ -342,10 +359,10 @@ namespace EnhancedMapServerNetCore.Web
                   <div class="card">
                     <h2>Add account</h2>
                     <form id="addAccountForm" class="inline-form">
-                      <div class="field"><label for="newAccountName">Username</label><input id="newAccountName" type="text" maxlength="16" required></div>
-                      <div class="field"><label for="newAccountPassword">Password</label><input id="newAccountPassword" type="password" maxlength="16" autocomplete="new-password" required></div>
-                      <div class="field"><label for="newAccountRoom">Room</label><select id="newAccountRoom"></select></div>
-                      <div class="field"><label for="newAccountLevel">Level</label><select id="newAccountLevel"><option value="0">Normal</option><option value="1">RoomAdmin</option><option value="2">ServerAdmin</option></select></div>
+                      <div class="field"><div class="label-line"><label for="newAccountName">Username</label><span class="tip" tabindex="0">?<span class="bubble">Login name for the new account (max 16 chars, no spaces or the characters &lt; &gt; : " / \ | ? *).</span></span></div><input id="newAccountName" type="text" maxlength="16" required></div>
+                      <div class="field"><div class="label-line"><label for="newAccountPassword">Password</label><span class="tip" tabindex="0">?<span class="bubble">Password for the new account (max 16 chars, no spaces or the characters &lt; &gt; : " / \ | ? *).</span></span></div><input id="newAccountPassword" type="password" maxlength="16" autocomplete="new-password" required></div>
+                      <div class="field"><div class="label-line"><label for="newAccountRoom">Room</label><span class="tip" tabindex="0">?<span class="bubble">Room the account belongs to and logs into.</span></span></div><select id="newAccountRoom"></select></div>
+                      <div class="field"><div class="label-line"><label for="newAccountLevel">Level</label><span class="tip" tabindex="0">?<span class="bubble">0 = Normal (regular user), 1 = RoomAdmin (manage own room), 2 = ServerAdmin (manage the whole server).</span></span></div><select id="newAccountLevel"><option value="0">Normal</option><option value="1">RoomAdmin</option><option value="2">ServerAdmin</option></select></div>
                       <button type="submit">Add account</button>
                     </form>
                   </div>
@@ -356,16 +373,19 @@ namespace EnhancedMapServerNetCore.Web
                     <h2>Server settings</h2>
                     <form id="settingsForm">
                       <div class="grid">
-                        <div class="field"><label for="setPort">Server port</label><input id="setPort" type="number" min="1" max="65535" required></div>
-                        <div class="field"><label for="setKickTimer">Kick timer (seconds)</label><input id="setKickTimer" type="number" min="1" required></div>
-                        <div class="field"><label for="setCredentials">Credentials system</label><select id="setCredentials"><option value="0">Username + password</option><option value="1">Password only</option></select></div>
-                        <div class="field"><label for="setMaxSimultaneous">Max simultaneous connections per user</label><input id="setMaxSimultaneous" type="number" min="1" max="65535" required></div>
-                        <div class="field"><label for="setMaxActive">Max active connections</label><input id="setMaxActive" type="number" min="1" max="65535" required></div>
-                        <div class="field check"><input id="setAutoCreate" type="checkbox"><label for="setAutoCreate">Auto-create accounts on first connect</label></div>
-                        <div class="field check"><input id="setDashboardEnabled" type="checkbox"><label for="setDashboardEnabled">Enable web dashboard</label></div>
-                        <div class="field"><label for="setDashboardPort">Web dashboard port</label><input id="setDashboardPort" type="number" min="1" max="65535" required></div>
+                        <div class="field"><div class="label-line"><label for="setPort">Server port</label><span class="tip" tabindex="0">?<span class="bubble">TCP port the server listens on for EnhancedMap clients. Changing it requires a server restart. Default: 8887.</span></span></div><input id="setPort" type="number" min="1" max="65535" required></div>
+                        <div class="field"><div class="label-line"><label for="setKickTimer">Kick timer (seconds)</label><span class="tip" tabindex="0">?<span class="bubble">Seconds a kicked user must wait before they can reconnect. Bans are permanent until the account is re-enabled.</span></span></div><input id="setKickTimer" type="number" min="1" required></div>
+                        <div class="field"><div class="label-line"><label for="setCredentials">Credentials system</label><span class="tip" tabindex="0">?<span class="bubble">How users log in: username + password per account, or password only where each room has its own password.</span></span></div><select id="setCredentials"><option value="0">Username + password</option><option value="1">Password only</option></select></div>
+                        <div class="field"><div class="label-line"><label for="setMaxSimultaneous">Max simultaneous connections per user</label><span class="tip" tabindex="0">?<span class="bubble">Maximum number of simultaneous connections allowed for a single user. The default is fine for most servers.</span></span></div><input id="setMaxSimultaneous" type="number" min="1" max="65535" required></div>
+                        <div class="field"><div class="label-line"><label for="setMaxActive">Max active connections</label><span class="tip" tabindex="0">?<span class="bubble">Maximum number of clients connected to the server at the same time. Connections over this limit are rejected.</span></span></div><input id="setMaxActive" type="number" min="1" max="65535" required></div>
+                        <div class="field check"><input id="setAutoCreate" type="checkbox"><label for="setAutoCreate">Auto-create accounts on first connect</label><span class="tip" tabindex="0">?<span class="bubble">Automatically create a Normal account when an unknown username connects for the first time. The account joins the requested room, or 'General' if it does not exist.</span></span></div>
+                        <div class="field check"><input id="setAllowRoomCreation" type="checkbox"><label for="setAllowRoomCreation">Allow users to create rooms on login</label><span class="tip" tabindex="0">?<span class="bubble">Let users create a room by joining a room name that does not exist yet. The first non-admin creator becomes that room's RoomAdmin.</span></span></div>
+                        <div class="field check"><input id="setAutoPruneRooms" type="checkbox"><label for="setAutoPruneRooms">Automatically prune empty non-admin rooms on save</label><span class="tip" tabindex="0">?<span class="bubble">Automatically delete empty rooms created by non-admin users when rooms are saved. The 'General' room and admin-created rooms are never removed.</span></span></div>
+                        <div class="field check"><input id="setDashboardEnabled" type="checkbox"><label for="setDashboardEnabled">Enable web dashboard</label><span class="tip" tabindex="0">?<span class="bubble">Run the built-in web dashboard while the server is running. A new dashboard password is printed in the console on each start.</span></span></div>
+                        <div class="field"><div class="label-line"><label for="setDashboardIp">Web dashboard IP</label><span class="tip" tabindex="0">?<span class="bubble">IP address the dashboard listens on. Use 0.0.0.0 for all interfaces or 127.0.0.1 for local access only.</span></span></div><input id="setDashboardIp" type="text" required></div>
+                        <div class="field"><div class="label-line"><label for="setDashboardPort">Web dashboard port</label><span class="tip" tabindex="0">?<span class="bubble">Port the web dashboard listens on. Default: 8888. Requires a server restart to change.</span></span></div><input id="setDashboardPort" type="number" min="1" max="65535" required></div>
                       </div>
-                      <div class="hint">Changing the server port or web dashboard port/enabled state requires a server restart. The dashboard password is generated each time the server starts and printed in the console.</div>
+                      <div class="hint">Use 0.0.0.0 to listen on all interfaces or 127.0.0.1 for local access only. Changing the server port or web dashboard IP/port/enabled state requires a server restart. The dashboard password is generated each time the server starts and printed in the console.</div>
                       <div class="error" id="settingsError"></div>
                       <button type="submit" style="margin-top:10px">Save settings</button>
                     </form>
@@ -381,6 +401,7 @@ namespace EnhancedMapServerNetCore.Web
             let settingsFilled = false;
             let currentState = null;
             let toastTimer = null;
+            let shuttingDown = false;
 
             function esc(value) {
               return String(value === null || value === undefined ? '' : value).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -440,6 +461,19 @@ namespace EnhancedMapServerNetCore.Web
             $('saveAllBtn').addEventListener('click', async () => {
               try { await api('/api/save', {}); showToast('All data saved.'); } catch (err) { showToast(err.message, true); }
             });
+            $('shutdownBtn').addEventListener('click', async () => {
+              if (!confirm('Save all data and shut down the server?')) return;
+              $('shutdownBtn').disabled = true;
+              try {
+                const result = await api('/api/shutdown', {});
+                shuttingDown = true;
+                showToast(result.message || 'Server is shutting down.');
+                $('refreshLabel').textContent = 'Server stopped';
+              } catch (err) {
+                $('shutdownBtn').disabled = false;
+                showToast(err.message, true);
+              }
+            });
 
             document.querySelectorAll('.tabs button').forEach(btn => {
               btn.addEventListener('click', () => {
@@ -451,6 +485,7 @@ namespace EnhancedMapServerNetCore.Web
             });
 
             function renderState(state) {
+              if (shuttingDown) return;
               currentState = state;
               const s = state.server;
               $('statOnline').textContent = state.onlineUsers.length;
@@ -467,7 +502,10 @@ namespace EnhancedMapServerNetCore.Web
                 $('setMaxSimultaneous').value = s.maxSimultaneousConnections;
                 $('setMaxActive').value = s.maxActiveConnections;
                 $('setAutoCreate').checked = s.autoCreateAccounts;
+                $('setAllowRoomCreation').checked = s.allowRoomCreation;
+                $('setAutoPruneRooms').checked = s.autoPruneRooms;
                 $('setDashboardEnabled').checked = s.webDashboardEnabled;
+                $('setDashboardIp').value = s.webDashboardIp;
                 $('setDashboardPort').value = s.webDashboardPort;
                 settingsFilled = true;
               }
@@ -537,6 +575,7 @@ namespace EnhancedMapServerNetCore.Web
             }
 
             async function refresh(fillSettings) {
+              if (shuttingDown) return;
               try {
                 if (fillSettings) settingsFilled = false;
                 const state = await api('/api/state');
@@ -559,7 +598,10 @@ namespace EnhancedMapServerNetCore.Web
                 maxSimultaneousConnections: parseInt($('setMaxSimultaneous').value, 10),
                 maxActiveConnections: parseInt($('setMaxActive').value, 10),
                 autoCreateAccounts: $('setAutoCreate').checked,
+                allowRoomCreation: $('setAllowRoomCreation').checked,
+                autoPruneRooms: $('setAutoPruneRooms').checked,
                 webDashboardEnabled: $('setDashboardEnabled').checked,
+                webDashboardIp: $('setDashboardIp').value.trim(),
                 webDashboardPort: parseInt($('setDashboardPort').value, 10)
               };
               try {
@@ -659,7 +701,7 @@ namespace EnhancedMapServerNetCore.Web
                 $('appView').classList.remove('hidden');
                 await refresh(true);
                 setInterval(() => {
-                  if (!$('appView').classList.contains('hidden')) refresh(false);
+                  if (!shuttingDown && !$('appView').classList.contains('hidden')) refresh(false);
                 }, 4000);
               } catch (err) {
                 showLogin();

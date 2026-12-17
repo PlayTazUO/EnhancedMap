@@ -33,8 +33,8 @@
 
             <CheckBox Grid.Row="2" Grid.Column="1" Name="CheckRememberCredentials" Content="Remember credentials" ToolTip.Tip="Save your username, password and room so they are filled in automatically next time." />
 
-            <TextBlock Grid.Row="3" Grid.Column="0" Text="Room name:" VerticalAlignment="Center" ToolTip.Tip="The room to join when the server auto-creates accounts. Existing accounts keep their assigned room." />
-            <TextBox Grid.Row="3" Grid.Column="1" Name="TextRoom" MaxLength="64" ToolTip.Tip="The room to join when the server auto-creates accounts. Existing accounts keep their assigned room." />
+            <TextBlock Grid.Row="3" Grid.Column="0" Text="Room name:" VerticalAlignment="Center" ToolTip.Tip="The room or channel to join after login. If the server allows room creation, a missing room is created and you become its room admin." />
+            <TextBox Grid.Row="3" Grid.Column="1" Name="TextRoom" MaxLength="64" ToolTip.Tip="The room or channel to join after login. If the server allows room creation, a missing room is created and you become its room admin." />
 
             <TextBlock Grid.Row="4" Grid.Column="0" Text="Server IP:" VerticalAlignment="Center" ToolTip.Tip="Hostname or IP address of the Enhanced Map server to connect to." />
             <TextBox Grid.Row="4" Grid.Column="1" Name="TextIp" ToolTip.Tip="Hostname or IP address of the Enhanced Map server to connect to." />

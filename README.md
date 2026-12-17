@@ -83,7 +83,7 @@ Open **Settings → Network** and fill in:
 | --- | --- |
 | **Username** | Must match an account on the server (max 16 chars). |
 | **Password** | Must match that account (max 16 chars). |
-| **Room name** | Used only when the server auto-creates accounts; existing accounts keep their assigned room. |
+| **Room name** | The room/channel to join after login. If the server allows room creation, a missing room is created and the creator becomes its room admin. |
 | **Server IP** | Hostname or IP of the machine running `EnhancedMapServer`. |
 | **Server port** | Default `8887` (must match the server's configured port). |
 | **Remember credentials** | Stores username/password. |
@@ -133,9 +133,10 @@ Both modes collect:
 
 - **Server settings** — port, kick timer (relog cooldown, seconds), credentials system
   (`0` = username + password, `1` = password only), max simultaneous connections per user,
-  max active connections, whether to auto-create accounts on first connect, and whether to
-  enable the optional web-based dashboard while the server runs (plus its port, default
-  `8888`).
+  max active connections, whether to auto-create accounts on first connect, whether users
+  may create rooms on login, whether to automatically prune empty rooms created by
+  non-admins on save (enabled by default), and whether to enable the optional web-based
+  dashboard while the server runs (plus its address and port, default `8888`).
 - **Room settings** — room name (default `General`) and, in password-only mode, a room
   password.
 - **Administrator account** — username, password, access level
@@ -185,7 +186,7 @@ Common ones:
 | `/setloginsys` | Choose username + password or password-only per room. |
 | `/allusers` / `/allrooms` / `/allusersonline` / `/allusersinroom` | List users and rooms. |
 | `/setport` / `/getport` | Change or read the listening port. |
-| `/settings` | List, get or set server settings (e.g. `/settings autocreateaccounts true`). |
+| `/settings` | List, get or set server settings (e.g. `/settings autocreateaccounts true`, `/settings allowroomcreation true`, `/settings autoprunerooms false`). |
 | `/setkicktime` | Relog cooldown in seconds. |
 | `/sendmsg` | Broadcast a message to all connected users. |
 | `/kick` / `/ban` / `/enableuser` | Moderate users. |

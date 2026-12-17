@@ -112,7 +112,10 @@ namespace EnhancedMapServerNetCore.Managers
                 SendTo(user, $"  maxsimultaneconnections = {c.MaxSimultaneConnections}");
                 SendTo(user, $"  maxactiveconnections = {c.MaxActiveConnections}");
                 SendTo(user, $"  autocreateaccounts = {c.AutoCreateAccounts}");
+                SendTo(user, $"  allowroomcreation = {c.AllowRoomCreation}");
+                SendTo(user, $"  autoprunerooms = {c.AutoPruneRooms}");
                 SendTo(user, $"  webdashboardenabled = {c.WebDashboardEnabled}");
+                SendTo(user, $"  webdashboardip = {c.WebDashboardIp}");
                 SendTo(user, $"  webdashboardport = {c.WebDashboardPort}");
                 return;
             }
@@ -141,8 +144,21 @@ namespace EnhancedMapServerNetCore.Managers
                     case "autocreateaccounts":
                         SendTo(user, "autocreateaccounts = " + c.AutoCreateAccounts);
                         break;
+                    case "allowroomcreation":
+                    case "allowuserroomcreation":
+                    case "userscancreaterooms":
+                        SendTo(user, "allowroomcreation = " + c.AllowRoomCreation);
+                        break;
+                    case "autoprunerooms":
+                    case "pruneemptyrooms":
+                    case "prunerooms":
+                        SendTo(user, "autoprunerooms = " + c.AutoPruneRooms);
+                        break;
                     case "webdashboardenabled":
                         SendTo(user, "webdashboardenabled = " + c.WebDashboardEnabled);
+                        break;
+                    case "webdashboardip":
+                        SendTo(user, "webdashboardip = " + c.WebDashboardIp);
                         break;
                     case "webdashboardport":
                         SendTo(user, "webdashboardport = " + c.WebDashboardPort);
@@ -225,6 +241,32 @@ namespace EnhancedMapServerNetCore.Managers
 
                     break;
 
+                case "allowroomcreation":
+                case "allowuserroomcreation":
+                case "userscancreaterooms":
+                    if (TryParseBool(value, out bool allowRoomCreation))
+                    {
+                        c.AllowRoomCreation = allowRoomCreation;
+                        SendTo(user, "allowroomcreation set to " + allowRoomCreation + ".");
+                    }
+                    else
+                        SendTo(user, "Invalid value (use true/false, yes/no, on/off or 1/0).");
+
+                    break;
+
+                case "autoprunerooms":
+                case "pruneemptyrooms":
+                case "prunerooms":
+                    if (TryParseBool(value, out bool autoPrune))
+                    {
+                        c.AutoPruneRooms = autoPrune;
+                        SendTo(user, "autoprunerooms set to " + autoPrune + ".");
+                    }
+                    else
+                        SendTo(user, "Invalid value (use true/false, yes/no, on/off or 1/0).");
+
+                    break;
+
                 case "webdashboardenabled":
                     if (TryParseBool(value, out bool dashboardEnabled))
                     {
@@ -233,6 +275,17 @@ namespace EnhancedMapServerNetCore.Managers
                     }
                     else
                         SendTo(user, "Invalid value (use true/false, yes/no, on/off or 1/0).");
+
+                    break;
+
+                case "webdashboardip":
+                    if (Config.TryNormalizeIpAddress(value, out string dashboardIp))
+                    {
+                        c.WebDashboardIp = dashboardIp;
+                        SendTo(user, "webdashboardip set to " + dashboardIp + " (restart required).");
+                    }
+                    else
+                        SendTo(user, "Invalid IP address.");
 
                     break;
 

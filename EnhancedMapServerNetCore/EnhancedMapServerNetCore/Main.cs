@@ -138,7 +138,7 @@ namespace EnhancedMapServerNetCore
                     {
                         try
                         {
-                            webDashboard = new WebDashboard(SettingsManager.Configuration.WebDashboardPort);
+                            webDashboard = new WebDashboard(SettingsManager.Configuration.WebDashboardIp, SettingsManager.Configuration.WebDashboardPort);
                             webDashboard.Start();
                         }
                         catch (Exception ex)

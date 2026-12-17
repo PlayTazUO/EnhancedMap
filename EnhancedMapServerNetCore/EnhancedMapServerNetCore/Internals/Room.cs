@@ -10,10 +10,11 @@ namespace EnhancedMapServerNetCore.Internals
         private bool _autoSave;
         private string _password;
 
-        public Room(string name, string password = "")
+        public Room(string name, string password = "", bool createdByNonAdmin = false)
         {
             Name = name;
             _password = password;
+            CreatedByNonAdmin = createdByNonAdmin;
             Guid = GuidGenerator.GenerateNew();
             Users = new List<User>();
 
@@ -26,6 +27,7 @@ namespace EnhancedMapServerNetCore.Internals
         {
             Name = Utility.GetText(node["name"], null);
             _password = Utility.GetText(node["password"], string.Empty);
+            CreatedByNonAdmin = Convert.ToBoolean(Utility.GetText(node["createdbynonadmin"], "false"));
             if (!Guid.TryParse(Utility.GetText(node["guid"], string.Empty), out var guid))
                 guid = GuidGenerator.GenerateNew();
             Guid = guid;
@@ -52,6 +54,8 @@ namespace EnhancedMapServerNetCore.Internals
 
         public Guid Guid { get; }
 
+        public bool CreatedByNonAdmin { get; }
+
         public List<User> Users { get; }
 
         public void Save(XmlWriter xml)
@@ -61,6 +65,7 @@ namespace EnhancedMapServerNetCore.Internals
             xml.WriteElementString("name", Name);
             xml.WriteElementString("password", Password);
             xml.WriteElementString("guid", Guid.ToString());
+            xml.WriteElementString("createdbynonadmin", CreatedByNonAdmin.ToString());
 
             xml.WriteEndElement();
         }

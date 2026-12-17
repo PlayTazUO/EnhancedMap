@@ -105,9 +105,12 @@ namespace EnhancedMapServerNetCore.Web
                         maxSimultaneousConnections = c.MaxSimultaneConnections,
                         maxActiveConnections = c.MaxActiveConnections,
                         autoCreateAccounts = c.AutoCreateAccounts,
+                        allowRoomCreation = c.AllowRoomCreation,
+                        autoPruneRooms = c.AutoPruneRooms,
                         roomName = room,
                         rooms = RoomManager.Rooms.Select(r => r.Name).OrderBy(n => n).ToArray(),
                         webDashboardEnabled = c.WebDashboardEnabled,
+                        webDashboardIp = c.WebDashboardIp,
                         webDashboardPort = c.WebDashboardPort
                     }
                 });
@@ -154,10 +157,14 @@ namespace EnhancedMapServerNetCore.Web
 
                 if (!TryGetInt(root, "webDashboardPort", 1, 65535, out int dashboardPort))
                     return "Web dashboard port must be between 1 and 65535.";
+                if (!Config.TryNormalizeIpAddress(GetString(root, "webDashboardIp"), out string dashboardIp))
+                    return "Web dashboard IP must be a valid IP address.";
                 bool dashboardEnabled = GetBool(root, "webDashboardEnabled");
 
                 int port = 0, kickTimer = 0, credentialsSystem = 0, maxSimultaneous = 0, maxActive = 0;
                 bool autoCreate = false;
+                bool allowRoomCreation = false;
+                bool autoPruneRooms = true;
 
                 if (serverMissing)
                 {
@@ -172,6 +179,8 @@ namespace EnhancedMapServerNetCore.Web
                     if (!TryGetInt(root, "maxActiveConnections", 1, 65535, out maxActive))
                         return "Max active connections must be between 1 and 65535.";
                     autoCreate = GetBool(root, "autoCreateAccounts");
+                    allowRoomCreation = GetBool(root, "allowRoomCreation");
+                    autoPruneRooms = GetBool(root, "autoPruneRooms", true);
                 }
 
                 string roomName = (GetString(root, "roomName") ?? string.Empty).Trim();
@@ -226,9 +235,12 @@ namespace EnhancedMapServerNetCore.Web
                     config.MaxSimultaneConnections = (ushort) maxSimultaneous;
                     config.MaxActiveConnections = (ushort) maxActive;
                     config.AutoCreateAccounts = autoCreate;
+                    config.AllowRoomCreation = allowRoomCreation;
+                    config.AutoPruneRooms = autoPruneRooms;
                 }
 
                 config.WebDashboardEnabled = dashboardEnabled;
+                config.WebDashboardIp = dashboardIp;
                 config.WebDashboardPort = (ushort) dashboardPort;
 
                 if (roomsMissing)
@@ -267,10 +279,10 @@ namespace EnhancedMapServerNetCore.Web
             return false;
         }
 
-        private static bool GetBool(JsonElement root, string name)
+        private static bool GetBool(JsonElement root, string name, bool defaultValue = false)
         {
             if (!root.TryGetProperty(name, out JsonElement element))
-                return false;
+                return defaultValue;
 
             if (element.ValueKind == JsonValueKind.True)
                 return true;
@@ -279,7 +291,7 @@ namespace EnhancedMapServerNetCore.Web
             if (element.ValueKind == JsonValueKind.String && bool.TryParse(element.GetString(), out bool value))
                 return value;
 
-            return false;
+            return defaultValue;
         }
 
         private static string GetString(JsonElement root, string name)

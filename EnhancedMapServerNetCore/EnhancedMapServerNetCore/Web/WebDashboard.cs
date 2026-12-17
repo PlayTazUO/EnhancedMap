@@ -18,25 +18,36 @@ namespace EnhancedMapServerNetCore.Web
     /// </summary>
     public sealed class WebDashboard : IDisposable
     {
+        private readonly IPAddress _bindAddress;
+        private readonly string _ip;
         private readonly int _port;
         private readonly WebAuth _auth = new WebAuth();
         private readonly SimpleHttpServer _server;
 
-        public WebDashboard(int port)
+        public WebDashboard(string ip, int port)
         {
+            _ip = Config.TryNormalizeIpAddress(ip, out string normalizedIp) ? normalizedIp : IPAddress.Any.ToString();
+            _bindAddress = IPAddress.Parse(_ip);
             _port = port;
-            _server = new SimpleHttpServer(Handle, IPAddress.Any, port);
+            _server = new SimpleHttpServer(Handle, _bindAddress, port);
         }
 
         public void Start()
         {
             _server.Start();
 
-            Log.Message(LogTypes.Info, $"Web dashboard started on port {_port}.");
+            Log.Message(LogTypes.Info, $"Web dashboard started on {_ip}:{_port}.");
             Log.Flush();
 
+            string host = _bindAddress.AddressFamily == System.Net.Sockets.AddressFamily.InterNetworkV6
+                ? $"[{_bindAddress}]"
+                : _bindAddress.ToString();
+
             Console.WriteLine();
-            Console.WriteLine($"Web dashboard: http://localhost:{_port}/  (or http://<server-ip>:{_port}/)");
+            if (_bindAddress.Equals(IPAddress.Any) || _bindAddress.Equals(IPAddress.IPv6Any))
+                Console.WriteLine($"Web dashboard: http://localhost:{_port}/  (or http://<server-ip>:{_port}/)");
+            else
+                Console.WriteLine($"Web dashboard: http://{host}:{_port}/");
             Console.WriteLine($"Dashboard password: {_auth.Password}");
             Console.WriteLine();
         }
@@ -87,6 +98,8 @@ namespace EnhancedMapServerNetCore.Web
             {
                 case "/api/save":
                     return SaveAll();
+                case "/api/shutdown":
+                    return ShutdownServer();
                 case "/api/settings":
                     return UpdateSettings(request);
                 case "/api/broadcast":
@@ -202,7 +215,10 @@ namespace EnhancedMapServerNetCore.Web
                     maxSimultaneousConnections = config.MaxSimultaneConnections,
                     maxActiveConnections = config.MaxActiveConnections,
                     autoCreateAccounts = config.AutoCreateAccounts,
+                    allowRoomCreation = config.AllowRoomCreation,
+                    autoPruneRooms = config.AutoPruneRooms,
                     webDashboardEnabled = config.WebDashboardEnabled,
+                    webDashboardIp = config.WebDashboardIp,
                     webDashboardPort = config.WebDashboardPort,
                     activeConnections
                 },
@@ -217,6 +233,20 @@ namespace EnhancedMapServerNetCore.Web
             SaveManager.Save();
             Log.Message(LogTypes.Info, "All data saved from web dashboard.");
             return HttpResponseData.Json(new {ok = true, message = "All data saved."});
+        }
+
+        private static HttpResponseData ShutdownServer()
+        {
+            SaveManager.Save();
+            Log.Message(LogTypes.Info, "Server shutdown requested from web dashboard.");
+
+            HttpResponseData response = HttpResponseData.Json(new {ok = true, message = "All data saved. Server is shutting down."});
+            response.AfterSend = () =>
+            {
+                Log.Flush();
+                Core.Exit();
+            };
+            return response;
         }
 
         private static HttpResponseData UpdateSettings(HttpRequestData request)
@@ -240,13 +270,19 @@ namespace EnhancedMapServerNetCore.Web
                     return HttpResponseData.Error("Max active connections must be between 1 and 65535.");
                 if (!TryGetInt(root, "webDashboardPort", 1, 65535, out int dashboardPort))
                     return HttpResponseData.Error("Web dashboard port must be between 1 and 65535.");
+                if (!Config.TryNormalizeIpAddress(GetString(root, "webDashboardIp"), out string dashboardIp))
+                    return HttpResponseData.Error("Web dashboard IP must be a valid IP address.");
                 if (!TryGetBool(root, "autoCreateAccounts", out bool autoCreate))
                     return HttpResponseData.Error("Invalid auto-create accounts value.");
+                if (!TryGetBool(root, "allowRoomCreation", out bool allowRoomCreation))
+                    return HttpResponseData.Error("Invalid allow room creation value.");
+                if (!TryGetBool(root, "autoPruneRooms", out bool autoPruneRooms))
+                    return HttpResponseData.Error("Invalid auto-prune rooms value.");
                 if (!TryGetBool(root, "webDashboardEnabled", out bool dashboardEnabled))
                     return HttpResponseData.Error("Invalid web dashboard enabled value.");
 
                 Config config = SettingsManager.Configuration;
-                bool restartRequired = config.Port != port || config.WebDashboardPort != dashboardPort || config.WebDashboardEnabled != dashboardEnabled;
+                bool restartRequired = config.Port != port || config.WebDashboardIp != dashboardIp || config.WebDashboardPort != dashboardPort || config.WebDashboardEnabled != dashboardEnabled;
 
                 config.Port = (ushort) port;
                 config.KickTimer = (uint) kickTimer;
@@ -254,7 +290,10 @@ namespace EnhancedMapServerNetCore.Web
                 config.MaxSimultaneConnections = (ushort) maxSimultaneous;
                 config.MaxActiveConnections = (ushort) maxActive;
                 config.AutoCreateAccounts = autoCreate;
+                config.AllowRoomCreation = allowRoomCreation;
+                config.AutoPruneRooms = autoPruneRooms;
                 config.WebDashboardEnabled = dashboardEnabled;
+                config.WebDashboardIp = dashboardIp;
                 config.WebDashboardPort = (ushort) dashboardPort;
 
                 SettingsManager.Save();

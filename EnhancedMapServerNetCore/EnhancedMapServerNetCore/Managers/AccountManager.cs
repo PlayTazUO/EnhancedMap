@@ -193,6 +193,8 @@ namespace EnhancedMapServerNetCore.Managers
             if (account.IsKicked)
                 account.IsKicked = false;
 
+            ResolveRequestedRoom(account, roomname);
+
             if (account.Room == null)
             {
                 Log.Message(LogTypes.Trace, $"Account '{username}' has not a room assigned.");
@@ -217,6 +219,61 @@ namespace EnhancedMapServerNetCore.Managers
             user.RequestSharedLabels();
 
             return true;
+        }
+
+        /// <summary>
+        ///     Applies the room/channel requested by the client at login. Existing rooms can always
+        ///     be joined; a missing room is created only when
+        ///     <see cref="Configuration.Config.AllowRoomCreation" /> is enabled, in which case the
+        ///     first non-admin creator becomes a room admin.
+        /// </summary>
+        private static void ResolveRequestedRoom(Account account, string roomname)
+        {
+            roomname = roomname?.Trim();
+            if (string.IsNullOrEmpty(roomname))
+                return;
+
+            if (roomname.Length > 64)
+            {
+                Log.Message(LogTypes.Warning, $"Ignoring room request from '{account.Name}': name is too long.");
+                return;
+            }
+
+            lock (RoomManager.SyncRoot)
+            {
+                Room target = RoomManager.Get(roomname);
+                bool created = false;
+                bool promoteToRoomAdmin = false;
+
+                if (target == null && SettingsManager.Configuration != null && SettingsManager.Configuration.AllowRoomCreation)
+                {
+                    bool createdByNonAdmin = account.AccountLevel < ACCOUNT_LEVEL.ROOM_ADMIN;
+                    target = RoomManager.GetOrCreateForLogin(roomname, string.Empty, createdByNonAdmin, out created);
+                    promoteToRoomAdmin = created && createdByNonAdmin;
+
+                    if (target != null && created)
+                        Log.Message(LogTypes.Info, $"Room '{target.Name}' created by '{account.Name}' on login.");
+                }
+
+                if (target == null)
+                {
+                    Log.Message(LogTypes.Trace, $"Requested room '{roomname}' not found for '{account.Name}'; using assigned room.");
+                    return;
+                }
+
+                bool changed = false;
+                if (account.Room != target)
+                {
+                    account.Room = target;
+                    changed = true;
+                }
+
+                if (promoteToRoomAdmin)
+                    account.AccountLevel = ACCOUNT_LEVEL.ROOM_ADMIN;
+
+                if (created || changed)
+                    RoomManager.RequestAutoSave();
+            }
         }
 
         public static void Load(bool isbackup = false)
