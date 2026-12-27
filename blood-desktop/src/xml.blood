@@ -84,7 +84,18 @@ pub fn xml_tag_attrs(doc: str, tag: str) -> Option<str> {
                 let after = name_at + tag.len
                 if after >= doc.len || is_name_end(doc.byte(after)) {
                     let end = after
-                    while end < doc.len && doc.byte(end) != '>' {
+                    let quote: u8 = 0u8
+                    while end < doc.len {
+                        let c = doc.byte(end)
+                        if quote != 0u8 {
+                            if c == quote {
+                                quote = 0u8
+                            }
+                        } else if c == '"' || c == '\'' {
+                            quote = c
+                        } else if c == '>' {
+                            break
+                        }
                         end += 1u64
                     }
                     if end >= doc.len {

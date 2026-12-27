@@ -227,7 +227,8 @@ pub fn App.sys_msg(mut a: App, text: str) {
         name: "System".clone(),
         message: text.clone(),
         color: a.settings.namecolor,
-        is_self: false
+        is_self: false,
+        time: a.now_hhmm.clone()
     })
     if a.chat.len() > 400u64 {
         let _ = a.chat.try_remove(0u64)
@@ -243,7 +244,12 @@ pub fn App.process_stream(mut a: App, data: [u8]) -> u64 {
         let lo: u16 = data[off + 1u64].to_u16()
         let hi: u16 = data[off + 2u64].to_u16()
         let flen: u64 = (lo | (hi << 8u16)).to_u64()
-        if flen < 3u64 { break }
+        if flen < 3u64 {
+            // Corrupt frame length: drop the connection like the .NET client does.
+            a.need_disconnect = true
+            a.need_disconnect_auto = true
+            break
+        }
         if off + flen > total { break }
         let frame: [u8] = data[off..off + flen]
         handle_frame(mut a, id, frame)
@@ -321,6 +327,28 @@ fn handle_server_response(mut a: App, payload: [u8]) {
     let n: u64 = r.u16().to_u64()
     let msg = r.ascii(n)
     let suppress_raw = a.handle_manager_response(msg.clone())
+    if a.pw_pending {
+        a.pw_pending = false
+        if msg == "PASSWORDCHANGED" {
+            if a.new_password.len > 0u64 {
+                a.settings.password = a.new_password.clone()
+            }
+            a.pw_current = "".clone()
+            a.pw_new = "".clone()
+            a.pw_confirm = "".clone()
+            a.new_password = "".clone()
+            a.pw_status = "Password changed.".clone()
+            a.pw_status_ok = true
+            a.add_log("Password changed.", 0x80FF80u32)
+        } else {
+            a.pw_status = if msg.len > 0u64 { msg.clone() } else { "The server rejected the password change.".clone() }
+            a.pw_status_ok = false
+            a.new_password = "".clone()
+            a.add_log(a.pw_status.clone(), 0xFFB060u32)
+        }
+        a.need_upload = true
+        return
+    }
     if !suppress_raw {
         a.admin_responses.push(msg.clone())
         if a.admin_responses.len() > 200u64 {
@@ -334,6 +362,8 @@ fn handle_server_response(mut a: App, payload: [u8]) {
         a.pw_new = "".clone()
         a.pw_confirm = "".clone()
         a.new_password = "".clone()
+        a.pw_status = "Password changed.".clone()
+        a.pw_status_ok = true
         a.add_log("Password changed.", 0x80FF80u32)
     }
 }
@@ -501,6 +531,7 @@ pub fn App.remove_user(mut a: App, username: str) {
         let _ = a.users.try_remove(ix)
     }
     a.remove_shared_labels_of(username)
+    a.clear_deaths_of(username)
     if a.view.followed == username {
         a.view.followed = ""
         a.view.free_view = true
@@ -601,6 +632,7 @@ fn handle_room_roster(mut a: App, payload: [u8]) {
             let gone = a.users[ui].name.clone()
             let _ = a.users.try_remove(ui)
             a.remove_shared_labels_of(gone)
+            a.clear_deaths_of(gone)
             if a.view.followed == gone {
                 a.view.followed = ""
                 a.view.free_view = true
@@ -670,6 +702,25 @@ test "process_stream parses one chat frame and consumes exactly its bytes" {
     assert a.chat[0u64].name == "bob"
     assert a.chat[0u64].message == "hello"
     let _ = chat
+}
+
+test "malformed frame length requests auto-disconnect" {
+    let a = App {}
+    let bad: [u8] = [0x29u8, 0x02u8, 0x00u8, 1u8, 3u8, 'b', 'o', 'b']
+    assert a.process_stream(bad) == 0u64
+    assert a.need_disconnect && a.need_disconnect_auto
+}
+
+test "remove_user clears that user's tombstones and shared labels" {
+    let a = App {}
+    let _ = a.ensure_user("bob")
+    a.deaths.push(DeathEntry { name: "bob".clone(), x: 1, y: 2, map: 0u32, expires_ms: 999u64 })
+    a.deaths.push(DeathEntry { name: "alice".clone(), x: 3, y: 4, map: 0u32, expires_ms: 999u64 })
+    a.pins.push(PinEntry { owner: "bob".clone(), x: 1, y: 2, map: 0u32, description: "x".clone(), shared: true })
+    a.remove_user("bob")
+    assert a.user_index("bob") is .None
+    assert a.deaths.len() == 1u64 && a.deaths[0u64].name == "alice"
+    assert a.pins.len() == 0u64
 }
 
 test "process_stream waits for a complete frame" {

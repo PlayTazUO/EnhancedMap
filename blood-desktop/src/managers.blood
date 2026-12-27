@@ -105,6 +105,21 @@ pub fn App.handle_manager_response(mut a: App, message: str) -> bool {
         } else {
             a.um_status = "${n} accounts".clone()
         }
+        if a.um_selected.len > 0u64 {
+            let ix = a.find_um_user(a.um_selected)
+            if ix >= 0i64 {
+                let e = a.um_users[ix.to_u64()]
+                a.um_username = e.name.clone()
+                a.um_room = e.room.clone()
+                a.um_level = e.level
+            } else {
+                a.um_selected = "".clone()
+                a.um_username = "".clone()
+                a.um_password = "".clone()
+                a.um_room = "".clone()
+                a.um_level = 0u32
+            }
+        }
         return true
     }
     if message.starts_with("LSTROM|") {

@@ -3,3 +3,6 @@ em-test-bin
 build/
 .DS_Store
 config.xml
+Definitions/
+Maps/
+maps.xml

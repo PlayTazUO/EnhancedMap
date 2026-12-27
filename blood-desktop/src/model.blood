@@ -46,6 +46,7 @@ pub struct ChatEntry {
     message: str = ""
     color: u32 = 0xffff_ffffu32
     is_self: bool = false
+    time: str = ""
 }
 
 pub struct LogEntry {
@@ -123,7 +124,7 @@ pub struct ViewState {
     y: f32 = 0.0
     zoom_index: u32 = 4
     angle: f32 = 45.0
-    free_view: bool = true
+    free_view: bool = false
     followed: str = ""
     dragging: bool = false
     drag_x: f32 = 0.0
@@ -190,12 +191,14 @@ pub enum Panel {
     MapMaker
     UserManager
     RoomManager
+    Diagnostic
 }
 
 /// Complete UI application state.
 pub struct App {
     settings: Settings = Settings {}
     base_dir: str = "."
+    data_dir: str = "."
     config_path: str = "config.xml"
 
     maps: Vec<MapEntry> = []
@@ -219,10 +222,15 @@ pub struct App {
     map_pixels_facet: u32 = 0
     map_pixels_kind: u32 = 0
     map_loaded: bool = false
+    map_failed: bool = false
+    map_failed_facet: u32 = 0
+    map_failed_kind: u32 = 0
+    maps_loaded_from_manifest: bool = false
     map_size: u32 = 0
     map_pix_w: u32 = 0
     map_pix_h: u32 = 0
     map_error: str = ""
+    defs_loaded: bool = false
 
     // Panel / form state is owned so UI handlers stay pure.
     panel: Panel = .None
@@ -271,11 +279,13 @@ pub struct App {
     marker_map: str = "0"
     marker_show_name: bool = false
     marker_edit_index: i64 = -1
+    marker_edit_category: str = ""
     marker_category_open: bool = false
 
     // admin / password forms
     admin_keyword: str = ""
     admin_args: str = ""
+    admin_arg_values: Vec<str> = []
     admin_target: str = ""
     admin_password: str = ""
     admin_room: str = ""
@@ -283,6 +293,27 @@ pub struct App {
     pw_current: str = ""
     pw_new: str = ""
     pw_confirm: str = ""
+    pw_status: str = ""
+    pw_status_ok: bool = false
+    pw_pending: bool = false
+    pw_pending_since_ms: u64 = 0
+    need_pw_timeout_check: bool = false
+
+    // diagnostics / connection share / misc UI state
+    need_log_save: bool = false
+    log_status: str = ""
+    conn_share_status: str = ""
+    conn_share_ok: bool = false
+    need_clipboard_export: bool = false
+    need_clipboard_import: bool = false
+    need_open_discord: bool = false
+    marker_show_all: bool = false
+    center_user_open: bool = false
+    coord_map_open: bool = false
+    label_map_open: bool = false
+    marker_map_open: bool = false
+    about_visible: bool = false
+    need_map_open_after_maker: bool = false
 
     // map maker form
     maker_folder: str = ""
@@ -290,6 +321,13 @@ pub struct App {
     maker_status: str = ""
     maker_running: bool = false
     maker_maps: Vec<MapEntry> = []
+    maker_edit_index: i64 = -1i64
+    maker_edit_name: str = ""
+    maker_edit_width: str = ""
+    maker_edit_height: str = ""
+    maker_gen_index: u64 = 0
+    maker_gen_folder: str = ""
+    maker_gen_ok: bool = true
     maker_log: Vec<str> = []
 
     // user manager
@@ -324,13 +362,17 @@ pub struct App {
     need_defs_load: bool = true
     need_connect: bool = false
     need_disconnect: bool = false
+    need_disconnect_auto: bool = false
     need_marker_save: bool = false
     need_maker_scan: bool = false
+    need_maker_browse: bool = false
     need_map_generate: bool = false
+    need_remove_maps: bool = false
     need_upload: bool = true
     need_password_update: bool = false
     new_password: str = ""
     quit_requested: bool = false
+    now_hhmm: str = ""
     tick_ms: u64 = 0
     frames: u64 = 0
     fps: u32 = 0
@@ -349,10 +391,22 @@ pub struct App {
     window_scale: f32 = 1.0
     map_picker_open: bool = false
     map_picker_page: u64 = 0u64
+    context_open: bool = false
+    context_x: f32 = 0.0
+    context_y: f32 = 0.0
 }
 
 pub fn now_ms() -> u64 needs { std.sys.Clock } {
     std.time.wall_ns().to_u64() / 1_000_000u64
+}
+
+pub fn current_hhmm() -> str needs { std.sys.Clock } {
+    let ts = std.time.Timestamp { ns: std.time.wall_ns() }
+    let dt: Option<std.time.DateTime> = try { .Some(std.time.local(ts)?) } catch { err => .None }
+    if dt is .Some(d) {
+        return std.time.format_civil(d, "%H:%M")
+    }
+    "".clone()
 }
 
 pub fn App.add_log(mut a: App, text: str, color: u32) {
@@ -363,7 +417,7 @@ pub fn App.add_log(mut a: App, text: str, color: u32) {
 }
 
 pub fn App.add_chat(mut a: App, name: str, message: str, color: u32, self_msg: bool) {
-    a.chat.push(ChatEntry { name: name.clone(), message: message.clone(), color, is_self: self_msg })
+    a.chat.push(ChatEntry { name: name.clone(), message: message.clone(), color, is_self: self_msg, time: a.now_hhmm.clone() })
     if a.chat.len() > 400u64 {
         let _ = a.chat.try_remove(0u64)
     }
@@ -403,6 +457,7 @@ pub fn App.set_user_connected(mut a: App, name: str, connected: bool) {
 
 pub fn App.clear_users(mut a: App) {
     a.users.clear()
+    a.deaths.clear()
     a.view.followed = ""
 }
 

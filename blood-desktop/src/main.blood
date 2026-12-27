@@ -25,9 +25,10 @@ pub enum Msg {
     MarkerCategoryToggle
     MarkerCategoryPick { index: u64 }
     MarkerToggleSet { set_index: u64, on: bool }
-    MarkerToggleEntry { entry_index: u64, on: bool }
-    MarkerEdit { entry_index: u64 }
-    MarkerDelete { entry_index: u64 }
+    MarkerToggleEntry { set_index: u64, entry_index: u64, on: bool }
+    MarkerToggleName { set_index: u64, entry_index: u64, on: bool }
+    MarkerEdit { set_index: u64, entry_index: u64 }
+    MarkerDelete { set_index: u64, entry_index: u64 }
     SearchGo { set_index: u64, entry_index: u64 }
     AdminSendKeyword { keyword: str }
     CoordMode { mode: u8 }
@@ -36,6 +37,17 @@ pub enum Msg {
     UserManagerLevel { level: u32 }
     UserManagerRoom { room: str }
     RoomManagerSelect { name: str }
+    ZoomPreset { index: u32 }
+    AdminPick { keyword: str }
+    MakerEdit { index: u64 }
+    MakerName { index: u64, value: str }
+    MakerWidth { index: u64, value: str }
+    MakerHeight { index: u64, value: str }
+    MakerRemove { index: u64 }
+    CenterUserPick { name: str }
+    ContextOpen { x: f32, y: f32 }
+    AdminArg { index: u64, value: str }
+    AdminArgPassword { index: u64, value: str }
 }
 
 // action ids
@@ -100,6 +112,30 @@ const ACT_RM_SET_PASSWORD: u8 = 57u8
 const ACT_RM_SHOW_PASSWORD: u8 = 58u8
 const ACT_RM_DELETE: u8 = 59u8
 const ACT_RM_CLEAR_OUTPUT: u8 = 60u8
+const ACT_MAKER_BROWSE: u8 = 61u8
+const ACT_LOG: u8 = 62u8
+const ACT_LOG_CLEAR: u8 = 63u8
+const ACT_LOG_SAVE: u8 = 64u8
+const ACT_CLIP_EXPORT: u8 = 65u8
+const ACT_CLIP_IMPORT: u8 = 66u8
+const ACT_DISCORD: u8 = 67u8
+const ACT_CENTER_USER_TOGGLE: u8 = 68u8
+const ACT_COORD_MAP_TOGGLE: u8 = 69u8
+const ACT_LABEL_MAP_TOGGLE: u8 = 70u8
+const ACT_MARKER_MAP_TOGGLE: u8 = 71u8
+const ACT_MARKER_ALL: u8 = 72u8
+const ACT_MARKER_ENABLE_ALL: u8 = 73u8
+const ACT_MARKER_DISABLE_ALL: u8 = 74u8
+const ACT_MARKER_SHOW_NAMES: u8 = 75u8
+const ACT_MARKER_HIDE_NAMES: u8 = 76u8
+const ACT_MARKER_REFRESH: u8 = 77u8
+const ACT_ABOUT: u8 = 78u8
+const ACT_MAKER_APPLY: u8 = 79u8
+const ACT_MAKER_CANCEL: u8 = 80u8
+const ACT_CONTEXT_CLOSE: u8 = 81u8
+const ACT_CONTEXT_CREATE_MARKER: u8 = 82u8
+const ACT_CONTEXT_MARKER_MANAGER: u8 = 83u8
+const ACT_CHAT_NEWLINE: u8 = 84u8
 
 // field ids
 const FIELD_CHAT: u8 = 1u8
@@ -137,6 +173,8 @@ const FIELD_UM_PASSWORD: u8 = 32u8
 const FIELD_UM_ROOM: u8 = 33u8
 const FIELD_RM_NAME: u8 = 34u8
 const FIELD_RM_PASSWORD: u8 = 35u8
+const FIELD_MARKER_FILTER: u8 = 36u8
+const FIELD_CENTER_USER_FILTER: u8 = 37u8
 
 // toggle ids
 const TOG_REMEMBER_CRED: u8 = 1u8
@@ -203,13 +241,92 @@ fn open_panel(mut a: App, p: Panel) {
         a.panel = p
     }
     a.marker_category_open = false
+    a.marker_map_open = false
+    a.coord_map_open = false
+    a.label_map_open = false
+    a.center_user_open = false
+    a.context_open = false
     if a.panel == Panel.Markers && a.marker_category.len == 0u64 && a.build_sets.len() > 0u64 {
         a.marker_category = a.build_sets[0u64].name.clone()
+    }
+    if a.panel == Panel.Markers && a.marker_edit_index < 0i64 && a.marker_desc.len == 0u64 && a.marker_x == "0" && a.marker_y == "0" {
+        a.marker_x = "${a.view.mouse_x}"
+        a.marker_y = "${a.view.mouse_y}"
+        a.marker_map = "${a.facet}"
+    }
+    if a.panel == Panel.Labels {
+        a.label_x = "${a.view.mouse_x}"
+        a.label_y = "${a.view.mouse_y}"
+        a.label_map = "${a.facet}"
+        a.label_map_open = false
+    }
+    if a.panel == Panel.Coords {
+        if a.coord_map.len == 0u64 {
+            a.coord_map = "${a.facet}"
+        }
+    }
+    if a.panel == Panel.Settings {
+        a.net.last_error = "".clone()
     }
     if a.panel == Panel.MapMaker && a.maker_folder.len == 0u64 && a.settings.ip.len > 0u64 {
         // leave folder empty; user enters the UO install path
     }
     update_view_dims(mut a)
+    a.need_upload = true
+}
+
+fn move_editing_marker_to_set(mut a: App, new_index: u64) {
+    if new_index >= a.build_sets.len() {
+        return
+    }
+    let new_name = a.build_sets[new_index].name.clone()
+    if a.marker_edit_index < 0i64 || a.marker_edit_category.len == 0u64 {
+        a.marker_category = new_name
+        return
+    }
+    if a.marker_edit_category == new_name {
+        a.marker_category = new_name
+        return
+    }
+    let old_ix = find_set_index(a, a.marker_edit_category)
+    if old_ix < 0i64 {
+        a.marker_category = new_name
+        a.marker_edit_category = "".clone()
+        a.marker_edit_index = -1i64
+        return
+    }
+    let old_si = old_ix.to_u64()
+    let ei = a.marker_edit_index.to_u64()
+    if ei >= a.build_sets[old_si].entries.len() {
+        a.marker_category = new_name
+        a.marker_edit_category = "".clone()
+        a.marker_edit_index = -1i64
+        return
+    }
+    let old = a.build_sets[old_si].entries[ei]
+    let desc = old.description.clone()
+    let ox = old.x
+    let oy = old.y
+    let omap = old.map
+    let oenabled = old.enabled
+    let oshow = old.show_name
+    let ouoam = old.is_uoam
+    let _ = a.build_sets[old_si].entries.try_remove(ei)
+    let is_town: bool = std.text.eq_ignore_ascii_case(new_name, "town")
+    a.build_sets[new_index].entries.push(BuildingEntry {
+        description: desc,
+        x: ox,
+        y: oy,
+        map: omap,
+        enabled: oenabled,
+        show_name: oshow,
+        is_town,
+        is_uoam: ouoam
+    })
+    a.marker_edit_index = (a.build_sets[new_index].entries.len() - 1u64).to_i64()
+    a.marker_edit_category = new_name.clone()
+    a.marker_category = new_name
+    a.need_marker_save = true
     a.need_upload = true
 }
 
@@ -253,21 +370,202 @@ fn send_remote_vec(mut a: App, keyword: str, args: Vec<str>) {
 
 fn parse_args_line(line: str) -> Vec<str> {
     let out: Vec<str> = []
+    let cur: str = std.text.with_capacity(64u64)
     let n: u64 = line.len
     let i: u64 = 0u64
+    let quote: u8 = 0u8
     while i < n {
-        while i < n && (line.byte(i) == ' ' || line.byte(i) == '\t') {
-            i += 1u64
+        let b: u8 = line.byte(i)
+        if quote != 0u8 {
+            if b == quote {
+                quote = 0u8
+            } else {
+                cur.push_byte(b)
+            }
+        } else if b == '"' || b == '\'' {
+            quote = b
+        } else if b == ' ' || b == '\t' {
+            if cur.len > 0u64 {
+                out.push(cur.clone())
+                cur = std.text.with_capacity(64u64)
+            }
+        } else {
+            cur.push_byte(b)
         }
-        let start: u64 = i
-        while i < n && line.byte(i) != ' ' && line.byte(i) != '\t' {
-            i += 1u64
-        }
-        if i > start {
-            out.push(line[start..i].clone())
-        }
+        i += 1u64
+    }
+    if cur.len > 0u64 {
+        out.push(cur.clone())
     }
     out
+}
+
+pub struct ServerCmdInfo {
+    name: str = ""
+    category: str = ""
+    required: u8 = 2u8
+    description: str = ""
+    usage: str = ""
+}
+
+fn server_cmd_info_raw() -> Vec<ServerCmdInfo> {
+    let v: Vec<ServerCmdInfo> = []
+    v.push(ServerCmdInfo { name: "adduser".clone(), category: "Users".clone(), required: 1u8, description: "Create a new account.".clone(), usage: "adduser <username> <password> <room> <privileges>".clone() })
+    v.push(ServerCmdInfo { name: "removeuser".clone(), category: "Users".clone(), required: 1u8, description: "Permanently delete an account.".clone(), usage: "removeuser <username>".clone() })
+    v.push(ServerCmdInfo { name: "setpassword".clone(), category: "Users".clone(), required: 1u8, description: "Change the password of an account.".clone(), usage: "setpassword <username> <new password>".clone() })
+    v.push(ServerCmdInfo { name: "setprivileges".clone(), category: "Users".clone(), required: 2u8, description: "Change an account's access level.".clone(), usage: "setprivileges <username> <privileges>".clone() })
+    v.push(ServerCmdInfo { name: "kick".clone(), category: "Users".clone(), required: 1u8, description: "Disconnect a user (they can log back in).".clone(), usage: "kick <username>".clone() })
+    v.push(ServerCmdInfo { name: "ban".clone(), category: "Users".clone(), required: 1u8, description: "Block an account and disconnect it.".clone(), usage: "ban <username>".clone() })
+    v.push(ServerCmdInfo { name: "enableuser".clone(), category: "Users".clone(), required: 1u8, description: "Lift a ban so a user can log in again.".clone(), usage: "enableuser <username>".clone() })
+    v.push(ServerCmdInfo { name: "userinfo".clone(), category: "Users".clone(), required: 2u8, description: "Show details for an account.".clone(), usage: "userinfo <username>".clone() })
+    v.push(ServerCmdInfo { name: "allusersonline".clone(), category: "Users".clone(), required: 2u8, description: "List all users currently connected.".clone(), usage: "allusersonline".clone() })
+    v.push(ServerCmdInfo { name: "allusers".clone(), category: "Users".clone(), required: 2u8, description: "List every registered account.".clone(), usage: "allusers".clone() })
+    v.push(ServerCmdInfo { name: "listusers".clone(), category: "Users".clone(), required: 1u8, description: "Machine-readable account list used by the User Manager.".clone(), usage: "listusers".clone() })
+    v.push(ServerCmdInfo { name: "addroom".clone(), category: "Rooms".clone(), required: 2u8, description: "Create a new room, optionally protected by a password.".clone(), usage: "addroom <room name> [password]".clone() })
+    v.push(ServerCmdInfo { name: "removeroom".clone(), category: "Rooms".clone(), required: 2u8, description: "Delete a room (the 'General' room cannot be removed).".clone(), usage: "removeroom <room name>".clone() })
+    v.push(ServerCmdInfo { name: "setroom".clone(), category: "Rooms".clone(), required: 2u8, description: "Move a user into another room.".clone(), usage: "setroom <username> <room name>".clone() })
+    v.push(ServerCmdInfo { name: "allusersinroom".clone(), category: "Rooms".clone(), required: 1u8, description: "List the accounts in a room (room admins: your own room only).".clone(), usage: "allusersinroom [room name]".clone() })
+    v.push(ServerCmdInfo { name: "allrooms".clone(), category: "Rooms".clone(), required: 2u8, description: "List all rooms and their user counts.".clone(), usage: "allrooms".clone() })
+    v.push(ServerCmdInfo { name: "listrooms".clone(), category: "Rooms".clone(), required: 1u8, description: "Machine-readable room list used by the Room Manager.".clone(), usage: "listrooms".clone() })
+    v.push(ServerCmdInfo { name: "listroomusers".clone(), category: "Rooms".clone(), required: 1u8, description: "Machine-readable member list used by the Room Manager.".clone(), usage: "listroomusers [room name]".clone() })
+    v.push(ServerCmdInfo { name: "setroompassword".clone(), category: "Rooms".clone(), required: 1u8, description: "Set a room's password (room admins: your own room only).".clone(), usage: "setroompassword <room name> <password>".clone() })
+    v.push(ServerCmdInfo { name: "getroompassword".clone(), category: "Rooms".clone(), required: 1u8, description: "Show a room's password (room admins: your own room only).".clone(), usage: "getroompassword <room name>".clone() })
+    v.push(ServerCmdInfo { name: "settings".clone(), category: "Server".clone(), required: 2u8, description: "List, read or change a server setting.".clone(), usage: "settings [key] [value]".clone() })
+    v.push(ServerCmdInfo { name: "setloginsys".clone(), category: "Server".clone(), required: 2u8, description: "Choose how users log in.".clone(), usage: "setloginsys <0 = username + password | 1 = password only>".clone() })
+    v.push(ServerCmdInfo { name: "setkicktime".clone(), category: "Server".clone(), required: 2u8, description: "Set how long a kicked user must wait before reconnecting (seconds).".clone(), usage: "setkicktime <seconds>".clone() })
+    v.push(ServerCmdInfo { name: "setmaxusersconnection".clone(), category: "Server".clone(), required: 2u8, description: "Set the maximum number of simultaneous connections.".clone(), usage: "setmaxusersconnection <max>".clone() })
+    v.push(ServerCmdInfo { name: "getport".clone(), category: "Server".clone(), required: 2u8, description: "Show the server port.".clone(), usage: "getport".clone() })
+    v.push(ServerCmdInfo { name: "statistics".clone(), category: "Server".clone(), required: 2u8, description: "Show server packet statistics.".clone(), usage: "statistics".clone() })
+    v.push(ServerCmdInfo { name: "changepassword".clone(), category: "Server".clone(), required: 0u8, description: "Change your own password.".clone(), usage: "changepassword <current> <new>".clone() })
+    v
+}
+
+fn server_command_required(keyword: str) -> i32 {
+    let low = std.text.lower(std.text.trim(keyword))
+    let infos = server_cmd_info_raw()
+    let i: u64 = 0u64
+    while i < infos.len() {
+        if infos[i].name == low {
+            return infos[i].required.to_i32()
+        }
+        i += 1u64
+    }
+    -1i32
+}
+
+fn server_command_lookup(keyword: str) -> Option<ServerCmdInfo> {
+    let low = std.text.lower(std.text.trim(keyword))
+    let infos = server_cmd_info_raw()
+    let i: u64 = 0u64
+    while i < infos.len() {
+        if infos[i].name == low {
+            return .Some(infos[i].clone())
+        }
+        i += 1u64
+    }
+    .None
+}
+
+pub struct ServerArgSpec {
+    label: str = ""
+    required: bool = false
+    // 0 = text, 1 = password, 2 = combo
+    kind: u8 = 0u8
+    watermark: str = ""
+    options: Vec<str> = []
+}
+
+fn arg_text(label: str, required: bool, wm: str) -> ServerArgSpec {
+    ServerArgSpec { label: label.clone(), required, kind: 0u8, watermark: wm.clone(), options: [] }
+}
+
+fn arg_pw(label: str, required: bool, wm: str) -> ServerArgSpec {
+    ServerArgSpec { label: label.clone(), required, kind: 1u8, watermark: wm.clone(), options: [] }
+}
+
+fn arg_combo(label: str, options: Vec<str>) -> ServerArgSpec {
+    ServerArgSpec { label: label.clone(), required: true, kind: 2u8, watermark: "".clone(), options: options.clone() }
+}
+
+fn private_options() -> Vec<str> {
+    let v: Vec<str> = []
+    v.push("Normal".clone())
+    v.push("Room admin".clone())
+    v.push("Server admin".clone())
+    v
+}
+
+fn login_options() -> Vec<str> {
+    let v: Vec<str> = []
+    v.push("Username + password".clone())
+    v.push("Password only".clone())
+    v
+}
+
+fn server_cmd_args(keyword: str) -> Vec<ServerArgSpec> {
+    let low = std.text.lower(std.text.trim(keyword))
+    let args: Vec<ServerArgSpec> = []
+    if low == "adduser" {
+        args.push(arg_text("Username", true, "up to 16 characters"))
+        args.push(arg_pw("Password", true, "up to 16 characters"))
+        args.push(arg_text("Room", true, "an existing room name"))
+        args.push(arg_combo("Privileges", private_options()))
+    } else if low == "removeuser" || low == "kick" || low == "ban" || low == "enableuser" || low == "userinfo" {
+        args.push(arg_text("Username", true, ""))
+    } else if low == "setpassword" {
+        args.push(arg_text("Username", true, ""))
+        args.push(arg_pw("New password", true, ""))
+    } else if low == "setprivileges" {
+        args.push(arg_text("Username", true, ""))
+        args.push(arg_combo("Privileges", private_options()))
+    } else if low == "addroom" {
+        args.push(arg_text("Room name", true, ""))
+        args.push(arg_pw("Password", false, "optional"))
+    } else if low == "removeroom" || low == "getroompassword" {
+        args.push(arg_text("Room name", true, ""))
+    } else if low == "setroom" {
+        args.push(arg_text("Username", true, ""))
+        args.push(arg_text("Room name", true, ""))
+    } else if low == "allusersinroom" || low == "listroomusers" {
+        args.push(arg_text("Room name", false, "optional - defaults to your room"))
+    } else if low == "setroompassword" {
+        args.push(arg_text("Room name", true, ""))
+        args.push(arg_pw("Password", true, ""))
+    } else if low == "settings" {
+        args.push(arg_text("Key", false, "optional - e.g. kicktimer, port"))
+        args.push(arg_text("Value", false, "optional - the new value"))
+    } else if low == "setloginsys" {
+        args.push(arg_combo("Login system", login_options()))
+    } else if low == "setkicktime" {
+        args.push(arg_text("Seconds", true, "e.g. 60"))
+    } else if low == "setmaxusersconnection" {
+        args.push(arg_text("Max connections", true, "e.g. 100"))
+    } else if low == "changepassword" {
+        args.push(arg_pw("Current password", true, ""))
+        args.push(arg_pw("New password", true, ""))
+    }
+    args
+}
+
+fn sync_admin_args(mut a: App) {
+    let specs = server_cmd_args(a.admin_keyword)
+    let n: u64 = specs.len()
+    if a.admin_arg_values.len() == n {
+        return
+    }
+    let old = a.admin_arg_values.clone()
+    a.admin_arg_values.clear()
+    let i: u64 = 0u64
+    while i < n {
+        let spec = specs[i]
+        let default_val: str = if spec.kind == 2u8 { "0".clone() } else { "".clone() }
+        if i < old.len() && old[i].len > 0u64 {
+            a.admin_arg_values.push(old[i].clone())
+        } else {
+            a.admin_arg_values.push(default_val)
+        }
+        i += 1u64
+    }
 }
 
 fn coord_from_latlong(deg_lat: i32, min_lat: i32, deg_lon: i32, min_lon: i32, lat_south: bool, lon_east: bool) -> (i32, i32) {
@@ -292,6 +590,69 @@ fn coord_from_latlong(deg_lat: i32, min_lat: i32, deg_lon: i32, min_lon: i32, la
     let rx: i32 = if x < 0 { x + 5120 } else if x >= 5120 { x - 5120 } else { x }
     let ry: i32 = if y < 0 { y + 4096 } else if y >= 4096 { y - 4096 } else { y }
     (rx, ry)
+}
+
+fn connection_share_text(a: App) -> str {
+    let out: str = std.text.with_capacity(128u64)
+    out.push("room=")
+    out.push(std.text.trim(a.settings.room))
+    out.push(";ip=")
+    out.push(std.text.trim(a.settings.ip))
+    out.push(";port=")
+    out.push(std.text.trim(a.settings.port))
+    out
+}
+
+fn apply_connection_share(mut a: App, text: str) -> bool {
+    if std.text.trim(text).len == 0u64 {
+        return false
+    }
+    let normalized: str = std.text.replace(std.text.replace(text, "\r", ";"), "\n", ";")
+    let room: str = "".clone()
+    let ip: str = "".clone()
+    let port: str = "".clone()
+    let has_room = false
+    let has_ip = false
+    let has_port = false
+    let start: u64 = 0u64
+    let i: u64 = 0u64
+    while i <= normalized.len {
+        let at_end: bool = i == normalized.len
+        let is_sep: bool = at_end || normalized.byte(i) == ';'
+        if is_sep {
+            if i > start {
+                let part = normalized[start..i]
+                let eq: Option<u64> = try { .Some(std.text.find(part, "=")?) } catch { err => .None }
+                let colon: Option<u64> = try { .Some(std.text.find(part, ":")?) } catch { err => .None }
+                let sep: i64 = if eq is .Some(e) { e.to_i64() } else if colon is .Some(c) { c.to_i64() } else { -1i64 }
+                if sep > 0i64 {
+                    let sp = sep.to_u64()
+                    let key = std.text.lower(std.text.trim(part[0u64..sp]))
+                    let value = std.text.trim(part[sp + 1u64..part.len]).clone()
+                    if key == "room" || key == "channel" {
+                        room = value
+                        has_room = true
+                    } else if key == "ip" || key == "host" {
+                        ip = value
+                        has_ip = true
+                    } else if key == "port" {
+                        port = value
+                        has_port = true
+                    }
+                }
+            }
+            start = i + 1u64
+        }
+        i += 1u64
+    }
+    let parsed_port: i32 = parse_int_fallback(port, 0)
+    if !has_room || !has_ip || !has_port || std.text.trim(ip).len == 0u64 || parsed_port < 1 || parsed_port > 65535 {
+        return false
+    }
+    a.settings.room = std.text.trim(room).clone()
+    a.settings.ip = std.text.trim(ip).clone()
+    a.settings.port = std.text.trim(port).clone()
+    true
 }
 
 fn auto_follow_tick(mut a: App) {
@@ -329,11 +690,6 @@ fn is_room_admin(a: App) -> bool {
 fn perform_um_refresh(mut a: App) {
     a.um_users.clear()
     a.um_room_names.clear()
-    a.um_selected = "".clone()
-    a.um_username = "".clone()
-    a.um_password = "".clone()
-    a.um_room = "".clone()
-    a.um_level = 0u32
     a.um_confirm_delete = false
     if a.net.status != 2u8 || !a.net.can_send {
         a.um_status = "Not connected.".clone()
@@ -349,10 +705,6 @@ fn perform_um_refresh(mut a: App) {
 fn perform_rm_refresh(mut a: App) {
     a.rm_rooms.clear()
     a.rm_members.clear()
-    a.rm_selected = "".clone()
-    a.rm_name = "".clone()
-    a.rm_password = "".clone()
-    a.rm_password_visible = false
     a.rm_awaiting_password_for = "".clone()
     a.rm_loading_rooms = false
     a.rm_awaiting_members = false
@@ -387,6 +739,7 @@ fn panel_title(p: Panel) -> str {
         Panel.MapMaker => "Map Maker"
         Panel.UserManager => "User Manager"
         Panel.RoomManager => "Room Manager"
+        Panel.Diagnostic => "Diagnostic"
         Panel.None => ""
     }
 }
@@ -487,6 +840,22 @@ fn btn_row_item(mut v: ui.View<Msg>, key: str, label: str, fill: bool, move msg:
     ui.kit.button(mut v, key, label, ui.kit.ButtonStyle { kind: .Secondary, size: .Sm, fill }, .Dark, move msg)
 }
 
+fn btn_primary_state(mut v: ui.View<Msg>, key: str, label: str, disabled: bool, move msg: Msg) {
+    ui.kit.button(mut v, key, label, ui.kit.ButtonStyle { kind: .Primary, size: .Sm, disabled }, .Dark, move msg)
+}
+
+fn btn_secondary_state(mut v: ui.View<Msg>, key: str, label: str, disabled: bool, move msg: Msg) {
+    ui.kit.button(mut v, key, label, ui.kit.ButtonStyle { kind: .Secondary, size: .Sm, disabled }, .Dark, move msg)
+}
+
+fn btn_primary_fill_state(mut v: ui.View<Msg>, key: str, label: str, disabled: bool, move msg: Msg) {
+    ui.kit.button(mut v, key, label, ui.kit.ButtonStyle { kind: .Primary, size: .Md, fill: true, disabled }, .Dark, move msg)
+}
+
+fn btn_secondary_fill_state(mut v: ui.View<Msg>, key: str, label: str, disabled: bool, move msg: Msg) {
+    ui.kit.button(mut v, key, label, ui.kit.ButtonStyle { kind: .Secondary, size: .Md, fill: true, disabled }, .Dark, move msg)
+}
+
 /// One `*` per byte of the password so the field shows only masking characters.
 fn mask_password(pw: str) -> str {
     let out: str = std.text.with_capacity(pw.len)
@@ -576,6 +945,7 @@ fn draw_toolbar(s: App, mut v: ui.View<Msg>) {
                 btn_toolbar(mut v, "password", "Password", s.panel == Panel.Password, Msg.Action { id: ACT_PASSWORD })
             }
             btn_toolbar(mut v, "maker", "Map Maker", s.panel == Panel.MapMaker, Msg.Action { id: ACT_MAPMAKER })
+            btn_toolbar(mut v, "log", "Log", s.panel == Panel.Diagnostic, Msg.Action { id: ACT_LOG })
             btn_danger(mut v, "quit", "Quit", Msg.Action { id: ACT_QUIT })
         })
         v.row("tools_row2", ui.Box { h: .Fixed { pt: 32.0 }, w: .Fill, gap: 6.0, align: .Center }, |mut v| {
@@ -591,10 +961,229 @@ fn draw_toolbar(s: App, mut v: ui.View<Msg>) {
     })
 }
 
+fn map_label_style(mut v: ui.View<Msg>, color: u32) -> ui.StyleId {
+    let rgb: u32 = color & 0xFFFFFFu32
+    v.style(ui.Style {
+        font: ui.Font.sized(10.0, ui.FACE_MEDIUM)
+        color: .Some(ui.Color.from_rgb(rgb, 1.0))
+        bg: .Some(ui.Color.srgb(0u8, 0u8, 0u8, 0.55))
+        pad: ui.Insets.xy(2.0, 0.0)
+        radius: 2.0
+    })
+}
+
+fn draw_map_label_layer(s: App, mut v: ui.View<Msg>, ix: u64, sx: f32, sy: f32, text: str, color: u32) {
+    let max_w: f32 = s.view.width - 8.0
+    let max_h: f32 = s.view.height - 24.0
+    let left: f32 = if sx < 4.0 { 4.0 } else if sx > max_w - 80.0 { max_w - 80.0 } else { sx }
+    let top: f32 = if sy < 2.0 { 2.0 } else if sy > max_h { max_h } else { sy }
+    let layer_st = v.style(ui.Style {
+        pad: ui.Insets { left, top, right: 0.0, bottom: 0.0 }
+        blocks_input: false
+    })
+    let st = map_label_style(mut v, color)
+    v.col_ix(ix, ui.Box { w: .Fill, h: .Fill, style: layer_st }, |mut c| {
+        c.decorative()
+        c.text("lbl", text, st)
+    })
+}
+
+fn draw_map_labels(s: App, mut v: ui.View<Msg>) {
+    let wf: f32 = s.view.width
+    let hf: f32 = s.view.height
+    let z: f32 = s.zoom()
+    let count: u64 = 0u64
+    v.stack("map_labels", ui.Box { w: .Fill, h: .Fill }, |mut l| {
+        // Users: always labelled, coloured by their packet hue/status.
+        for u in s.users {
+            if count >= 200u64 {
+                break
+            }
+            if !u.has_pos {
+                continue
+            }
+            if u.map != s.facet && s.settings.dontrenderusersindifferentfacets {
+                continue
+            }
+            if s.tick_ms > u.last_seen_ms + 60000u64 && !u.name.is_empty() {
+                continue
+            }
+            let (sxf, syf) = world_to_screen(s, u.x.to_f32(), u.y.to_f32(), wf, hf)
+            if sxf < -20.0 || syf < -20.0 || sxf > wf + 20.0 || syf > hf + 20.0 {
+                continue
+            }
+            let name: str = if s.settings.abbreviatenames && u.name.len > 3u64 { truncate_utf8(u.name, 3u64) } else { u.name.clone() }
+            let col: u32 = if u.map == s.facet {
+                if u.color == 0u32 { 0xFF0000u32 } else { u.color & 0xFFFFFFu32 }
+            } else {
+                0xA9A9A9u32
+            }
+            draw_map_label_layer(s, mut l, count, sxf + 5.0, syf - 14.0, name, col)
+            count += 1u64
+        }
+        // Buildings: show_name entries and town names when enabled.
+        let si: u64 = s.build_sets.len()
+        while si > 0u64 {
+            si -= 1u64
+            let set = s.build_sets[si]
+            if !set.enabled {
+                continue
+            }
+            if set.smart && z < 1.0 && s.settings.hidelessimportantplaces {
+                continue
+            }
+            let ei: u64 = set.entries.len()
+            while ei > 0u64 {
+                ei -= 1u64
+                if count >= 250u64 {
+                    break
+                }
+                let entry = set.entries[ei]
+                if !entry.enabled || !marker_visible(s, entry.map) {
+                    continue
+                }
+                let show: bool = entry.show_name || (entry.is_town && s.settings.showtownsnames)
+                if !show {
+                    continue
+                }
+                let (sxf, syf) = world_to_screen(s, entry.x.to_f32(), entry.y.to_f32(), wf, hf)
+                if sxf < -40.0 || syf < -20.0 || sxf > wf + 40.0 || syf > hf + 20.0 {
+                    continue
+                }
+                let est_w: f32 = entry.description.len.to_f32() * 5.5
+                let lx: f32 = sxf - est_w * 0.5
+                let icon_off: f32 = if set.icon_h > 0u32 { set.icon_h.to_f32() * 0.5 + 2.0 } else { 6.0 }
+                draw_map_label_layer(s, mut l, count, lx, syf + icon_off, entry.description.clone(), 0xFFFFD060u32)
+                count += 1u64
+            }
+        }
+    })
+}
+
+fn draw_context_menu(s: App, mut v: ui.View<Msg>) {
+    let tt = ui.Theme.dark()
+    let menu_w: f32 = 248.0
+    let menu_h: f32 = 460.0
+    let max_x: f32 = if s.view.width > menu_w + 12.0 { s.view.width - menu_w - 8.0 } else { 4.0 }
+    let max_y: f32 = if s.view.height > menu_h + 12.0 { s.view.height - menu_h - 8.0 } else { 4.0 }
+    let px: f32 = if s.context_x < 4.0 { 4.0 } else if s.context_x > max_x { max_x } else { s.context_x }
+    let py: f32 = if s.context_y < 4.0 { 4.0 } else if s.context_y > max_y { max_y } else { s.context_y }
+    let overlay_st = v.style(ui.Style { overlay: true, blocks_input: true })
+    v.stack("ctx_layer", ui.Box { w: .Fill, h: .Fill, style: overlay_st }, |mut l| {
+        let backdrop_st = l.style(ui.Style { bg: .Some(ui.Color.clear()), pad: ui.Insets.zero() })
+        l.rect("ctx_backdrop", ui.Box { w: .Fill, h: .Fill, style: backdrop_st })
+        l.on_click(Msg.Action { id: ACT_CONTEXT_CLOSE })
+        let pos_st = l.style(ui.Style {
+            pad: ui.Insets { left: px, top: py, right: 0.0, bottom: 0.0 }
+            blocks_input: false
+        })
+        l.col("ctx_pos", ui.Box { w: .Fill, h: .Fill, style: pos_st }, |mut p| {
+            let menu_st = p.style(ui.Style {
+                bg: .Some(tt.surface)
+                border_w: 1.0
+                border: .Some(tt.subtle.with_alpha(0.35))
+                radius: 6.0
+                pad: ui.Insets.all(6.0)
+                shadow_blur: 12.0
+                shadow_dy: 4.0
+                shadow_alpha: 0.25
+                overlay: true
+                blocks_input: true
+            })
+            p.col("ctx_menu", ui.Box { w: .Fixed { pt: menu_w }, h: .Fixed { pt: menu_h }, gap: 3.0, style: menu_st }, |mut m| {
+                m.row("ctx_hdr", ui.Box { h: .Hug, gap: 6.0, align: .Center }, |mut m| {
+                    let ts = title_style(mut m)
+                    m.text("ctx_title", "Map menu", ts)
+                    m.spacer("ctx_sp", .Fill, .Hug)
+                    btn_ghost(mut m, "ctx_close", "Close", Msg.Action { id: ACT_CONTEXT_CLOSE })
+                })
+                let hs = hint_style(mut m)
+                m.text("ctx_zoom_hint", "", hs)
+                m.scroll("ctx_scroll", ui.Box { w: .Fill, h: .Fill, gap: 3.0 }, |mut m| {
+                    ui.kit.section_heading(mut m, "ctx_users", "USERS", .Dark)
+                    if s.users.len() == 0u64 {
+                        let hs2 = hint_style(mut m)
+                        m.text("ctx_no_users", "No users in this room.", hs2)
+                    }
+                    let ui_i: u64 = 0u64
+                    while ui_i < s.users.len() {
+                        let u = s.users[ui_i]
+                        let idx: u64 = ui_i
+                        let can_center: bool = u.has_pos && u.x > 0 && u.y > 0
+                        let hi: bool = u.highlighted
+                        let ls = label_style(mut m)
+                        m.text("ctx_user_${idx}", u.name.clone(), ls)
+                        m.row("ctx_ubtns_${idx}", ui.Box { h: .Hug, gap: 3.0, align: .Center }, |mut b| {
+                            btn_secondary(mut b, "follow", "Follow", Msg.UserAction { index: idx, action: 0u8 })
+                            btn_secondary_state(mut b, "center", "Center", !can_center, Msg.UserAction { index: idx, action: 1u8 })
+                            let hl: str = if hi { "Unhl".clone() } else { "Hl".clone() }
+                            btn_ghost(mut b, "hl", hl, Msg.UserAction { index: idx, action: 2u8 })
+                        })
+                        ui_i += 1u64
+                    }
+                    ui.kit.section_heading(mut m, "ctx_pins", "PINS", .Dark)
+                    m.row("ctx_pin_add", ui.Box { h: .Hug, gap: 3.0, align: .Center }, |mut b| {
+                        btn_secondary(mut b, "addlocal", "Add local", Msg.Action { id: ACT_ADD_LOCAL_PIN })
+                        btn_secondary(mut b, "addshared", "Add shared", Msg.Action { id: ACT_LABELS })
+                    })
+                    let pi: u64 = 0u64
+                    while pi < s.pins.len() {
+                        let pin = s.pins[pi]
+                        let idx: u64 = pi
+                        let owner: str = if pin.owner.len > 0u64 { "${pin.owner}: " } else { "" }
+                        let line: str = "${owner}${pin.description} (${pin.x}, ${pin.y})"
+                        m.row_ix(100u64 + pi, ui.Box { h: .Hug, gap: 3.0, align: .Center }, |mut r| {
+                            let hs2 = hint_style(mut r)
+                            r.text("pinline", line.clone(), hs2)
+                            r.spacer("sp", .Fill, .Hug)
+                            btn_danger(mut r, "remove", "X", Msg.PinRemove { index: idx })
+                        })
+                        pi += 1u64
+                    }
+                    ui.kit.section_heading(mut m, "ctx_signals", "SIGNALS", .Dark)
+                    btn_secondary_fill(mut m, "ctx_sig", "Send alert", Msg.Action { id: ACT_SIGNAL_SEND })
+                    ui.kit.section_heading(mut m, "ctx_view", "VIEW", .Dark)
+                    btn_toolbar(mut m, "ctx_freeview", if s.view.free_view { "Free view: on" } else { "Free view: off" }, s.view.free_view, Msg.Action { id: ACT_FREE_VIEW })
+                    let ri: u64 = 0u64
+                    while ri < 2u64 {
+                        m.row_ix(10u64 + ri, ui.Box { h: .Hug, gap: 3.0, align: .Center }, |mut r| {
+                            let ci: u64 = 0u64
+                            while ci < 5u64 {
+                                let zi: u64 = ri * 5u64 + ci
+                                let lbl: str = zoom_preset_label(zi.to_u32())
+                                let key: str = "ctx_zoom_${zi}"
+                                btn_toolbar(mut r, key, lbl, s.view.zoom_index == zi.to_u32(), Msg.ZoomPreset { index: zi.to_u32() })
+                                ci += 1u64
+                            }
+                        })
+                        ri += 1u64
+                    }
+                    ui.kit.section_heading(mut m, "ctx_maps", "MAPS", .Dark)
+                    let mi: u64 = 0u64
+                    while mi < s.maps.len() {
+                        let map = s.maps[mi]
+                        let key: str = "ctx_map_${mi}"
+                        btn_toolbar(mut m, key, map.name.clone(), s.facet == map.index, Msg.MapSelect { index: map.index })
+                        mi += 1u64
+                    }
+                    ui.kit.section_heading(mut m, "ctx_tools", "TOOLS", .Dark)
+                    btn_secondary_fill(mut m, "ctx_create_marker", "Create marker", Msg.Action { id: ACT_CONTEXT_CREATE_MARKER })
+                    btn_secondary_fill(mut m, "ctx_marker_mgr", "Marker manager", Msg.Action { id: ACT_CONTEXT_MARKER_MANAGER })
+                    m.row("ctx_tools_row", ui.Box { h: .Hug, gap: 3.0, align: .Center }, |mut b| {
+                        btn_secondary(mut b, "ctx_search", "Search", Msg.Action { id: ACT_SEARCH })
+                        btn_secondary(mut b, "ctx_coords", "Coords", Msg.Action { id: ACT_COORDS })
+                    })
+                })
+            })
+        })
+    })
+}
+
 fn draw_map_area(s: App, mut v: ui.View<Msg>) {
     let sz = ui.Size { w: s.view.width, h: s.view.height }
     v.stack("map_area", ui.Box { w: .Fixed { pt: s.view.width }, h: .Fixed { pt: s.view.height } }, |mut v| {
         v.image("viewport", sz, s.image_id)
+        draw_map_labels(s, mut v)
         if s.map_error.len > 0u64 {
             let st = text_style(mut v, 0xFFB060u32)
             v.text("maperr", s.map_error.clone(), st)
@@ -620,6 +1209,9 @@ fn draw_map_area(s: App, mut v: ui.View<Msg>) {
                 ui.kit.tooltip(mut t, "marker_tooltip", tip.clone(), .Dark)
             })
         }
+        if s.context_open {
+            draw_context_menu(s, mut v)
+        }
     })
     v.on_input(|move ev: ui.InputEvent| -> ui.Reply<Msg> {
         match ev.kind {
@@ -628,6 +1220,8 @@ fn draw_map_area(s: App, mut v: ui.View<Msg>) {
                     .Send(Msg.MapDown { x: ev.x, y: ev.y, button: 1u8 })
                 } else if button is ui.Button.Middle {
                     .Send(Msg.MapDown { x: ev.x, y: ev.y, button: 2u8 })
+                } else if button is ui.Button.Right {
+                    .Send(Msg.ContextOpen { x: ev.x, y: ev.y })
                 } else {
                     .Pass
                 }
@@ -677,7 +1271,11 @@ fn draw_chat_panel(s: App, mut v: ui.View<Msg>) {
         let i: u64 = start
         while i < s.chat.len() {
             let e = s.chat[i]
-            let line: str = "[${e.name}] ${e.message}"
+            let line: str = if e.time.len > 0u64 {
+                "[${e.time}] ${e.name}: ${e.message}".clone()
+            } else {
+                "[${e.name}] ${e.message}".clone()
+            }
             let st = v.style(ui.Style { color: .Some(ui.Color.from_rgb(e.color & 0xFFFFFFu32, 1.0)) })
             let key: str = "chat_${i}"
             v.text(key, line, st)
@@ -687,6 +1285,7 @@ fn draw_chat_panel(s: App, mut v: ui.View<Msg>) {
     v.row("chat_input_row", ui.Box { h: .Hug, gap: 6.0, align: .End }, |mut v| {
         v.field("chat_field", "Chat", s.chat_input, input_field_spec(mut v), |move val: str| -> Msg { Msg.Field { id: FIELD_CHAT, value: val } })
         v.on_key(ui.KeyIn.Enter, ui.Mods {}, Msg.Action { id: ACT_CHAT_SEND })
+        v.on_key(ui.KeyIn.Enter, ui.Mods { shift: true }, Msg.Action { id: ACT_CHAT_NEWLINE })
         btn_primary(mut v, "chat_send", "Send", Msg.Action { id: ACT_CHAT_SEND })
     })
     if s.net.status != 2u8 {
@@ -701,14 +1300,17 @@ fn draw_players_panel(s: App, mut v: ui.View<Msg>) {
         ui.kit.section_heading(mut v, "follow_hdr", "FOLLOWING", .Dark)
         let ts = title_style(mut v)
         v.text("follow_lbl", followed, ts)
-        btn_secondary(mut v, "stop_follow", "Stop following", Msg.Action { id: ACT_FOLLOW_STOP })
+        btn_secondary_state(mut v, "stop_follow", "Stop following", s.view.followed.len == 0u64, Msg.Action { id: ACT_FOLLOW_STOP })
     })
     ui.kit.section_heading(mut v, "players_hdr", "ROOM USERS", .Dark)
+    let count_text: str = if s.users.len() == 0u64 {
+        "No users in this room.".clone()
+    } else {
+        "${s.users.len()} user(s) in this room.".clone()
+    }
+    let hs_count = hint_style(mut v)
+    v.text("players_count", count_text, hs_count)
     v.scroll("players_list", ui.Box { w: .Fill, h: .Fill, gap: 6.0 }, |mut v| {
-        if s.users.len() == 0u64 {
-            let hs = hint_style(mut v)
-            v.text("no_users", "No users in this room.", hs)
-        }
         let i: u64 = 0u64
         while i < s.users.len() {
             let u = s.users[i]
@@ -717,6 +1319,7 @@ fn draw_players_panel(s: App, mut v: ui.View<Msg>) {
             let line: str = "${u.name}${mark}"
             let idx: u64 = i
             let hi: bool = u.highlighted
+            let can_center: bool = u.has_pos && u.x > 0 && u.y > 0
             v.col_ix(i, ui.Box { w: .Fill, h: .Hug, gap: 5.0, style: card_st }, |mut r| {
                 let ns = title_style(mut r)
                 r.text("uinfo", line.clone(), ns)
@@ -724,7 +1327,7 @@ fn draw_players_panel(s: App, mut v: ui.View<Msg>) {
                 r.text("upos", pos.clone(), hs)
                 r.row("ubtns", ui.Box { h: .Hug, gap: 4.0, align: .Center }, |mut b| {
                     btn_primary(mut b, "follow", "Follow", Msg.UserAction { index: idx, action: 0u8 })
-                    btn_secondary(mut b, "center", "Center", Msg.UserAction { index: idx, action: 1u8 })
+                    btn_secondary_state(mut b, "center", "Center", !can_center, Msg.UserAction { index: idx, action: 1u8 })
                     let hl_label: str = if hi { "Unhighlight" } else { "Highlight" }
                     btn_ghost(mut b, "highlight", hl_label, Msg.UserAction { index: idx, action: 2u8 })
                 })
@@ -750,13 +1353,43 @@ fn draw_settings_panel(s: App, mut v: ui.View<Msg>) {
             draw_toggle_row(mut v, "remserver", "Remember server", st.rememberserver, TOG_REMEMBER_SERVER)
             draw_toggle_row(mut v, "autologin", "Auto login", st.autologin, TOG_AUTOLOGIN)
             draw_toggle_row(mut v, "autoreconnect", "Auto reconnect", st.autorreconnect, TOG_AUTORECONNECT)
+            v.row("share_btns", ui.Box { h: .Hug, gap: 6.0, align: .Center }, |mut v| {
+                btn_secondary(mut v, "clip_export", "Export to clipboard", Msg.Action { id: ACT_CLIP_EXPORT })
+                btn_secondary(mut v, "clip_import", "Import from clipboard", Msg.Action { id: ACT_CLIP_IMPORT })
+            })
+            if s.conn_share_status.len > 0u64 {
+                let st_col: u32 = if s.conn_share_ok { 0x7FB77Eu32 } else { 0xD9534Fu32 }
+                v.text("share_status", s.conn_share_status.clone(), text_style(mut v, st_col))
+            }
             if s.net.last_error.len > 0u64 {
                 ui.kit.callout(mut v, "conn_err_callout", .Danger, "Connection error", s.net.last_error.clone(), .Dark)
             }
         })
         v.col("card_general", ui.Box { w: .Fill, h: .Hug, gap: 6.0, style: card_st }, |mut v| {
             section_header(mut v, "sec_general", "General")
-            draw_field_row(mut v, "centeruser", "Center on user", st.centeruser, FIELD_CENTERUSER)
+            let cu_lbl = label_style(mut v)
+            v.text("center_user_lbl", "Center on user", cu_lbl)
+            let cu_cur: str = if st.centeruser.len > 0u64 { st.centeruser.clone() } else { "(none)".clone() }
+            let cu_arrow: str = if s.center_user_open { "▴" } else { "▾" }
+            btn_secondary_fill(mut v, "center_user_btn", "${cu_cur}  ${cu_arrow}", Msg.Action { id: ACT_CENTER_USER_TOGGLE })
+            if s.center_user_open {
+                v.col("center_user_menu", ui.Box { w: .Fill, h: .Hug, gap: 2.0, style: card_st }, |mut v| {
+                    btn_secondary_fill(mut v, "center_user_none", "(none)", Msg.CenterUserPick { name: "".clone() })
+                    let has_saved: bool = st.centeruser.len > 0u64 && s.user_index(st.centeruser) is .None
+                    let ci: u64 = 0u64
+                    while ci < s.users.len() {
+                        let uname = s.users[ci].name
+                        let key: str = "center_user_${ci}"
+                        let active: bool = st.centeruser == uname
+                        let label: str = if active { "${uname}  *".clone() } else { uname.clone() }
+                        btn_toolbar(mut v, key, label, active, Msg.CenterUserPick { name: uname.clone() })
+                        ci += 1u64
+                    }
+                    if has_saved {
+                        btn_secondary_fill(mut v, "center_user_saved", "${st.centeruser}  *", Msg.CenterUserPick { name: st.centeruser.clone() })
+                    }
+                })
+            }
             draw_toggle_row(mut v, "showhits", "Show hits bar", st.showhits, TOG_SHOWHITS)
             draw_toggle_row(mut v, "showstamina", "Show stamina bar", st.showstamina, TOG_SHOWSTAMINA)
             draw_toggle_row(mut v, "showmana", "Show mana bar", st.showmana, TOG_SHOWMANA)
@@ -783,6 +1416,23 @@ fn draw_settings_panel(s: App, mut v: ui.View<Msg>) {
             btn_secondary_fill(mut v, "mapkind", mode_lbl, Msg.Action { id: ACT_MAPKIND })
             btn_primary_fill(mut v, "save_settings", "Save settings", Msg.Action { id: ACT_SETTINGS_SAVE })
         })
+        v.col("card_zoom", ui.Box { w: .Fill, h: .Hug, gap: 4.0, style: card_st }, |mut v| {
+            section_header(mut v, "sec_zoom", "Zoom presets")
+            let ri: u64 = 0u64
+            while ri < 2u64 {
+                v.row_ix(ri, ui.Box { h: .Hug, gap: 4.0, align: .Center }, |mut r| {
+                    let ci: u64 = 0u64
+                    while ci < 5u64 {
+                        let idx: u64 = ri * 5u64 + ci
+                        let lbl: str = zoom_preset_label(idx.to_u32())
+                        let key: str = "zp_${idx}"
+                        btn_toolbar(mut r, key, lbl, s.view.zoom_index == idx.to_u32(), Msg.ZoomPreset { index: idx.to_u32() })
+                        ci += 1u64
+                    }
+                })
+                ri += 1u64
+            }
+        })
         v.col("card_maps", ui.Box { w: .Fill, h: .Hug, gap: 6.0, style: card_st }, |mut v| {
             section_header(mut v, "sec_maps", "Maps")
             if s.maps.len() == 0u64 {
@@ -798,7 +1448,30 @@ fn draw_settings_panel(s: App, mut v: ui.View<Msg>) {
                 mi += 1u64
             }
         })
+        v.col("card_about", ui.Box { w: .Fill, h: .Hug, gap: 6.0, style: card_st }, |mut v| {
+            section_header(mut v, "sec_about", "About")
+            let ts = title_style(mut v)
+            v.text("about_ver", "Enhanced Map 1.6.0", ts)
+            let hs = hint_style(mut v)
+            v.text("about_desc", "EnhancedMap - a free UO mapping tool. Blood desktop rewrite.", hs)
+            btn_secondary(mut v, "about_discord", "Discord: discord.gg/QvqzkB95G4", Msg.Action { id: ACT_DISCORD })
+        })
     })
+}
+
+fn zoom_preset_label(index: u32) -> str {
+    match index {
+        0u32 => "12.5%".clone()
+        1u32 => "25%".clone()
+        2u32 => "50%".clone()
+        3u32 => "75%".clone()
+        4u32 => "100%".clone()
+        5u32 => "150%".clone()
+        6u32 => "200%".clone()
+        7u32 => "400%".clone()
+        8u32 => "600%".clone()
+        _ => "800%".clone()
+    }
 }
 
 fn draw_markers_panel(s: App, mut v: ui.View<Msg>) {
@@ -812,6 +1485,7 @@ fn draw_markers_panel(s: App, mut v: ui.View<Msg>) {
         set_enabled = s.build_sets[si].enabled
         entry_count = s.build_sets[si].entries.len()
     }
+    let filter_low = std.text.lower(std.text.trim(s.marker_filter))
     v.col("marker_cat_card", ui.Box { w: .Fill, h: .Hug, gap: 6.0, style: card_st }, |mut v| {
         section_header(mut v, "sec_cat", "Category")
         let ls = label_style(mut v)
@@ -826,9 +1500,12 @@ fn draw_markers_panel(s: App, mut v: ui.View<Msg>) {
             color: .Some(tt.text)
             font: ui.Font.aligned(13.0, ui.FACE_MEDIUM, .Left)
         })
-        let arrow: str = if s.marker_category_open { "▴" } else { "▾" }
-        let trigger_label: str = "${set_name}  ${arrow}"
-        v.button_box("cat_trigger", trigger_label, .Fill, .Fixed { pt: 32.0 }, trigger_st, Msg.MarkerCategoryToggle)
+        v.row("cat_row", ui.Box { h: .Hug, gap: 6.0, align: .Center }, |mut v| {
+            let arrow: str = if s.marker_category_open { "▴" } else { "▾" }
+            let trigger_label: str = if s.marker_show_all { "All categories  ${arrow}".clone() } else { "${set_name}  ${arrow}" }
+            v.button_box("cat_trigger", trigger_label, .Fill, .Fixed { pt: 32.0 }, trigger_st, Msg.MarkerCategoryToggle)
+            btn_secondary(mut v, "cat_all", if s.marker_show_all { "Single category" } else { "All categories" }, Msg.Action { id: ACT_MARKER_ALL })
+        })
         if s.marker_category_open {
             let menu_st = v.style(ui.Style {
                 bg: .Some(tt.surface)
@@ -864,52 +1541,114 @@ fn draw_markers_panel(s: App, mut v: ui.View<Msg>) {
                 }
             })
         }
+        draw_field_row(mut v, "mfilter", "Filter markers", s.marker_filter, FIELD_MARKER_FILTER)
         let hs = hint_style(mut v)
-        v.text("cat_count", "${entry_count} markers", hs)
-        if set_ix >= 0i64 {
+        let count_text: str = if s.marker_show_all { "${s.build_sets.len()} categories".clone() } else { "${entry_count} markers".clone() }
+        v.text("cat_count", count_text, hs)
+        if set_ix >= 0i64 && !s.marker_show_all {
             draw_toggle_row(mut v, "set_enabled", "Category enabled", set_enabled, 200u8)
         }
+        v.row("marker_bulk_a", ui.Box { h: .Hug, gap: 4.0, align: .Center }, |mut v| {
+            btn_secondary(mut v, "en_all", "Enable all", Msg.Action { id: ACT_MARKER_ENABLE_ALL })
+            btn_secondary(mut v, "dis_all", "Disable all", Msg.Action { id: ACT_MARKER_DISABLE_ALL })
+        })
+        v.row("marker_bulk_b", ui.Box { h: .Hug, gap: 4.0, align: .Center }, |mut v| {
+            btn_secondary(mut v, "names_on", "Show names", Msg.Action { id: ACT_MARKER_SHOW_NAMES })
+            btn_secondary(mut v, "names_off", "Hide names", Msg.Action { id: ACT_MARKER_HIDE_NAMES })
+            btn_ghost(mut v, "mrefresh", "Refresh", Msg.Action { id: ACT_MARKER_REFRESH })
+        })
     })
     v.scroll("markers_scroll", ui.Box { w: .Fill, h: .Fill, gap: 8.0 }, |mut v| {
         v.col("marker_form_card", ui.Box { w: .Fill, h: .Hug, gap: 6.0, style: card_st }, |mut v| {
-            let form_title: str = if s.marker_edit_index >= 0i64 { "Edit marker".clone() } else { "New marker".clone() }
+            let form_title: str = if s.marker_edit_index >= 0i64 {
+                let ec: str = if s.marker_edit_category.len > 0u64 { s.marker_edit_category.clone() } else { s.marker_category.clone() }
+                "Edit marker (${ec})".clone()
+            } else {
+                "New marker (${set_name})".clone()
+            }
             section_header(mut v, "sec_mform", form_title)
             draw_field_row(mut v, "mdesc", "Description", s.marker_desc, FIELD_MARKER_DESC)
             draw_field_row(mut v, "mx", "X", s.marker_x, FIELD_MARKER_X)
             draw_field_row(mut v, "my", "Y", s.marker_y, FIELD_MARKER_Y)
-            draw_field_row(mut v, "mmap", "Map (7 = Fel/Tram)", s.marker_map, FIELD_MARKER_MAP)
+            let ls = label_style(mut v)
+            v.text("mmap_lbl", "Map", ls)
+            let map_arrow: str = if s.marker_map_open { "▴" } else { "▾" }
+            let cur_map_label: str = if s.marker_map.len > 0u64 { "Map ${s.marker_map}  ${map_arrow}".clone() } else { "Select map  ${map_arrow}".clone() }
+            btn_secondary_fill(mut v, "mmap_btn", cur_map_label, Msg.Action { id: ACT_MARKER_MAP_TOGGLE })
+            if s.marker_map_open {
+                v.col("mmap_menu", ui.Box { w: .Fill, h: .Hug, gap: 2.0, style: card_st }, |mut v| {
+                    let mi: u64 = 0u64
+                    while mi < s.maps.len() {
+                        let m = s.maps[mi]
+                        let key: str = "mmap_opt_${mi}"
+                        btn_toolbar(mut v, key, "${m.name} (${m.index})", s.marker_map == "${m.index}", Msg.Field { id: FIELD_MARKER_MAP, value: "${m.index}" })
+                        mi += 1u64
+                    }
+                    if s.maps.len() > 2u64 && std.text.eq_ignore_ascii_case(s.maps[0u64].name, "felucca") && std.text.eq_ignore_ascii_case(s.maps[1u64].name, "trammel") {
+                        btn_toolbar(mut v, "mmap_feltram", "Fel/Tram (7)", s.marker_map == "7", Msg.Field { id: FIELD_MARKER_MAP, value: "7".clone() })
+                    }
+                    if s.maps.len() == 0u64 {
+                        let hs = hint_style(mut v)
+                        v.text("mmap_none", "No maps loaded.", hs)
+                    }
+                })
+            }
             draw_toggle_row(mut v, "mshow", "Show name", s.marker_show_name, TOG_MARKER_SHOWNAME)
             v.row("marker_btns", ui.Box { h: .Hug, gap: 6.0, align: .Center }, |mut v| {
-                let add_label: str = if s.marker_edit_index >= 0i64 { "Update marker" } else { "Add marker" }
+                let add_label: str = if s.marker_edit_index >= 0i64 { "Update marker".clone() } else { "Add marker".clone() }
                 btn_primary(mut v, "add", add_label, Msg.Action { id: ACT_MARKER_ADD })
                 btn_secondary(mut v, "new", "New", Msg.Action { id: ACT_MARKER_NEW })
                 btn_secondary(mut v, "save", "Save all", Msg.Action { id: ACT_MARKER_SAVE })
             })
             btn_secondary_fill(mut v, "add_from_mouse", "Add local pin at mouse", Msg.Action { id: ACT_ADD_LOCAL_PIN })
         })
-        if set_ix >= 0i64 {
-            let si = set_ix.to_u64()
-            let hdr: str = "Entries (${s.build_sets[si].entries.len()})"
-            ui.kit.section_heading(mut v, "list_hdr", hdr, .Dark)
-            let limit: u64 = if s.build_sets[si].entries.len() > 200u64 { 200u64 } else { s.build_sets[si].entries.len() }
+        let list_set_from: u64 = if s.marker_show_all { 0u64 } else if set_ix >= 0i64 { set_ix.to_u64() } else { s.build_sets.len() }
+        let list_set_to: u64 = if s.marker_show_all { s.build_sets.len() } else if set_ix >= 0i64 { set_ix.to_u64() + 1u64 } else { s.build_sets.len() }
+        let shown: u64 = 0u64
+        let capped = false
+        let si: u64 = list_set_from
+        while si < list_set_to {
+            let hdr: str = if s.marker_show_all { "${s.build_sets[si].name} (${s.build_sets[si].entries.len()})".clone() } else { "Entries (${s.build_sets[si].entries.len()})".clone() }
+            ui.kit.section_heading(mut v, "list_hdr_${si}", hdr, .Dark)
             let ei: u64 = 0u64
-            while ei < limit {
+            while ei < s.build_sets[si].entries.len() && shown < 500u64 {
                 let e = s.build_sets[si].entries[ei]
-                let line: str = "${e.description}  (${e.x}, ${e.y})  map ${e.map}"
-                let idx: u64 = ei
-                let enabled: bool = e.enabled
-                v.col_ix(ei, ui.Box { w: .Fill, h: .Hug, gap: 4.0, style: card_st }, |mut r| {
-                    let ts = title_style(mut r)
-                    r.text("edesc", line.clone(), ts)
-                    r.row("erow", ui.Box { h: .Hug, gap: 4.0, align: .Center }, |mut b| {
-                        btn_secondary(mut b, "edit", "Edit", Msg.MarkerEdit { entry_index: idx })
-                        let tlabel: str = if enabled { "Disable" } else { "Enable" }
-                        btn_ghost(mut b, "tog", tlabel, Msg.MarkerToggleEntry { entry_index: idx, on: !enabled })
-                        btn_danger(mut b, "del", "Delete", Msg.MarkerDelete { entry_index: idx })
+                let matches: bool = filter_low.len == 0u64 || std.text.lower(e.description).contains(filter_low)
+                if matches {
+                    let line: str = if s.marker_show_all {
+                        "${e.description}  (${e.x}, ${e.y})  map ${e.map}  [${s.build_sets[si].name}]".clone()
+                    } else {
+                        "${e.description}  (${e.x}, ${e.y})  map ${e.map}".clone()
+                    }
+                    let sidx: u64 = si
+                    let idx: u64 = ei
+                    let enabled: bool = e.enabled
+                    let show_name: bool = e.show_name
+                    let row_ix: u64 = shown
+                    v.col_ix(row_ix, ui.Box { w: .Fill, h: .Hug, gap: 4.0, style: card_st }, |mut r| {
+                        let ts = title_style(mut r)
+                        r.text("edesc", line.clone(), ts)
+                        r.row("erow", ui.Box { h: .Hug, gap: 4.0, align: .Center }, |mut b| {
+                            btn_secondary(mut b, "edit", "Edit", Msg.MarkerEdit { set_index: sidx, entry_index: idx })
+                            let tlabel: str = if enabled { "Disable" } else { "Enable" }
+                            btn_ghost(mut b, "tog", tlabel, Msg.MarkerToggleEntry { set_index: sidx, entry_index: idx, on: !enabled })
+                            let nlabel: str = if show_name { "Hide name" } else { "Show name" }
+                            btn_ghost(mut b, "ntog", nlabel, Msg.MarkerToggleName { set_index: sidx, entry_index: idx, on: !show_name })
+                            btn_danger(mut b, "del", "Delete", Msg.MarkerDelete { set_index: sidx, entry_index: idx })
+                        })
                     })
-                })
+                    shown += 1u64
+                }
                 ei += 1u64
             }
+            si += 1u64
+        }
+        if shown == 500u64 {
+            capped = true
+        }
+        if capped {
+            let hs = hint_style(mut v)
+            v.text("marker_cap_hint", "Showing first 500 matches; refine the filter to see more.", hs)
         }
     })
 }
@@ -975,7 +1714,26 @@ fn draw_coords_panel(s: App, mut v: ui.View<Msg>) {
             draw_toggle_row(mut v, "south", "South", s.coord_lat_south, TOG_COORD_SOUTH)
             draw_toggle_row(mut v, "east", "East", s.coord_lon_east, TOG_COORD_EAST)
         }
-        draw_field_row(mut v, "cmap", "Map index", s.coord_map, FIELD_COORD_MAP)
+        let ls = label_style(mut v)
+        v.text("cmap_lbl", "Map", ls)
+        let cm_arrow: str = if s.coord_map_open { "▴" } else { "▾" }
+        let cm_label: str = if s.maps.len() == 0u64 {
+            "No maps loaded  ${cm_arrow}".clone()
+        } else {
+            "Map ${s.coord_map}: ${s.map_name(parse_uint_fallback(s.coord_map, 0u32))}  ${cm_arrow}".clone()
+        }
+        btn_secondary_fill(mut v, "cmap_btn", cm_label, Msg.Action { id: ACT_COORD_MAP_TOGGLE })
+        if s.coord_map_open {
+            v.col("cmap_menu", ui.Box { w: .Fill, h: .Hug, gap: 2.0, style: card_st }, |mut v| {
+                let mi: u64 = 0u64
+                while mi < s.maps.len() {
+                    let m = s.maps[mi]
+                    let key: str = "cmap_opt_${mi}"
+                    btn_toolbar(mut v, key, "${m.index}: ${m.name}", s.coord_map == "${m.index}", Msg.Field { id: FIELD_COORD_MAP, value: "${m.index}" })
+                    mi += 1u64
+                }
+            })
+        }
         v.row("coord_btns", ui.Box { h: .Hug, gap: 6.0, align: .Center }, |mut v| {
             btn_primary(mut v, "go", "Go", Msg.Action { id: ACT_COORD_GO })
             btn_secondary(mut v, "reset", "Reset", Msg.Action { id: ACT_COORD_RESET })
@@ -992,7 +1750,26 @@ fn draw_labels_panel(s: App, mut v: ui.View<Msg>) {
             v.text("labels_hint", "Add a shared label visible to your room.", hs)
             draw_field_row(mut v, "lx", "X", s.label_x, FIELD_LABEL_X)
             draw_field_row(mut v, "ly", "Y", s.label_y, FIELD_LABEL_Y)
-            draw_field_row(mut v, "lmap", "Map", s.label_map, FIELD_LABEL_MAP)
+            let ls = label_style(mut v)
+            v.text("lmap_lbl", "Map", ls)
+            let lm_arrow: str = if s.label_map_open { "▴" } else { "▾" }
+            let lm_label: str = if s.maps.len() == 0u64 {
+                "No maps loaded  ${lm_arrow}".clone()
+            } else {
+                "Map ${s.label_map}: ${s.map_name(parse_uint_fallback(s.label_map, 0u32))}  ${lm_arrow}".clone()
+            }
+            btn_secondary_fill(mut v, "lmap_btn", lm_label, Msg.Action { id: ACT_LABEL_MAP_TOGGLE })
+            if s.label_map_open {
+                v.col("lmap_menu", ui.Box { w: .Fill, h: .Hug, gap: 2.0, style: card_st }, |mut v| {
+                    let mi: u64 = 0u64
+                    while mi < s.maps.len() {
+                        let m = s.maps[mi]
+                        let key: str = "lmap_opt_${mi}"
+                        btn_toolbar(mut v, key, "${m.index}: ${m.name}", s.label_map == "${m.index}", Msg.Field { id: FIELD_LABEL_MAP, value: "${m.index}" })
+                        mi += 1u64
+                    }
+                })
+            }
             draw_field_row(mut v, "ltext", "Description", s.label_text, FIELD_LABEL_TEXT)
             btn_primary_fill(mut v, "labels_add", "Add shared label", Msg.Action { id: ACT_LABEL_ADD })
         })
@@ -1029,17 +1806,91 @@ fn draw_labels_panel(s: App, mut v: ui.View<Msg>) {
 
 fn draw_admin_panel(s: App, mut v: ui.View<Msg>) {
     let card_st = card_style(mut v)
+    let access: u8 = if s.net.status == 2u8 { s.net.access_level } else { 2u8 }
+    let infos = server_cmd_info_raw()
+    let cur_kw = std.text.lower(std.text.trim(s.admin_keyword))
     v.col("admin_form_card", ui.Box { w: .Fill, h: .Hug, gap: 6.0, style: card_st }, |mut v| {
-        section_header(mut v, "sec_admin", "Remote command")
+        section_header(mut v, "sec_admin", "Server commands")
         v.row("admin_quick", ui.Box { h: .Hug, gap: 6.0 }, |mut v| {
-            btn_secondary(mut v, "listusers", "List users", Msg.Action { id: ACT_ADMIN_LISTUSERS })
-            btn_secondary(mut v, "listrooms", "List rooms", Msg.Action { id: ACT_ADMIN_LISTROOMS })
-            btn_secondary(mut v, "openusers", "Open Users", Msg.Action { id: ACT_USERS })
-            btn_secondary(mut v, "openrooms", "Open Rooms", Msg.Action { id: ACT_ROOMS })
+            if access >= 2u8 {
+                btn_secondary(mut v, "openusers", "Open Users", Msg.Action { id: ACT_USERS })
+            }
+            if access >= 1u8 {
+                btn_secondary(mut v, "openrooms", "Open Rooms", Msg.Action { id: ACT_ROOMS })
+            }
         })
+        let hs = hint_style(mut v)
+        v.text("admin_cmd_hint", "Commands available for your access level:", hs)
+        v.scroll("admin_cmd_list", ui.Box { w: .Fill, h: .Fixed { pt: 170.0 }, gap: 3.0, style: card_st }, |mut v| {
+            let i: u64 = 0u64
+            while i < infos.len() {
+                let cmd = infos[i]
+                if cmd.required <= access {
+                    let key: str = "acmd_${i}"
+                    let active: bool = cur_kw == cmd.name
+                    let label: str = "${cmd.category}: ${cmd.name}"
+                    btn_toolbar(mut v, key, label, active, Msg.AdminPick { keyword: cmd.name.clone() })
+                }
+                i += 1u64
+            }
+        })
+        if server_command_lookup(cur_kw) is .Some(info) {
+            let ts = title_style(mut v)
+            let line: str = "${info.name}  (requires ${privilege_name(info.required.to_u32())})"
+            v.text("admin_cmd_title", line, ts)
+            let hs2 = hint_style(mut v)
+            v.text("admin_cmd_desc", info.description.clone(), hs2)
+            v.text("admin_cmd_usage", "Usage: ${info.usage}", hs2)
+        } else if cur_kw.len > 0u64 {
+            let ts = title_style(mut v)
+            v.text("admin_cmd_title", "${cur_kw}  (custom command)", ts)
+        }
         draw_field_row(mut v, "keyword", "Command", s.admin_keyword, FIELD_ADMIN_KEYWORD)
-        draw_field_row(mut v, "args", "Arguments (space separated)", s.admin_args, FIELD_ADMIN_ARGS)
-        btn_primary_fill(mut v, "admin_send", "Send command", Msg.Action { id: ACT_ADMIN_SEND })
+        let known: bool = server_command_lookup(cur_kw) is .Some(_)
+        let specs = server_cmd_args(cur_kw)
+        if known {
+            if specs.len() == 0u64 {
+                let hs_noarg = hint_style(mut v)
+                v.text("admin_noargs", "This command takes no arguments.", hs_noarg)
+            } else {
+                let ai: u64 = 0u64
+                while ai < specs.len() {
+                    let spec = specs[ai]
+                    let lbl: str = if spec.required { "${spec.label} *".clone() } else { "${spec.label}  (optional)".clone() }
+                    let ls = label_style(mut v)
+                    v.text("admin_arg_lbl_${ai}", lbl, ls)
+                    let val: str = if ai < s.admin_arg_values.len() { s.admin_arg_values[ai].clone() } else { "".clone() }
+                    if spec.kind == 2u8 {
+                        let opts: [str] = spec.options.view_of()
+                        let sel: u64 = parse_uint_fallback(val, 0u32).to_u64()
+                        let ai_copy: u64 = ai
+                        ui.kit.segments(mut v, "admin_arg_combo_${ai}", opts, sel, 340.0, .Dark, |idx: u64| -> Msg { Msg.AdminArg { index: ai_copy, value: "${idx}" } })
+                    } else if spec.kind == 1u8 {
+                        let shown: str = mask_password(val)
+                        let ai_copy: u64 = ai
+                        v.field("admin_arg_${ai}", spec.label.clone(), shown, input_field_spec(mut v), |move changed: str| -> Msg { Msg.AdminArgPassword { index: ai_copy, value: changed } })
+                    } else {
+                        let ai_copy: u64 = ai
+                        v.field("admin_arg_${ai}", spec.label.clone(), val, input_field_spec(mut v), |move changed: str| -> Msg { Msg.AdminArg { index: ai_copy, value: changed } })
+                    }
+                    ai += 1u64
+                }
+            }
+        } else if cur_kw.len > 0u64 {
+            draw_field_row(mut v, "args", "Arguments (use quotes for spaces)", s.admin_args, FIELD_ADMIN_ARGS)
+        }
+        let req = server_command_required(cur_kw)
+        let allowed: bool = req < 0i32 || (access >= req.to_u8())
+        let can_send: bool = s.net.status == 2u8 && s.net.can_send && cur_kw.len > 0u64 && allowed
+        btn_primary_fill_state(mut v, "admin_send", "Send command", !can_send, Msg.Action { id: ACT_ADMIN_SEND })
+        if s.net.status != 2u8 {
+            ui.kit.callout(mut v, "admin_offline_callout", .Warn, "", "Connect to the server to send commands.", .Dark)
+        } else if !allowed {
+            ui.kit.callout(mut v, "admin_access_callout", .Danger, "No access", "This command requires higher privileges.", .Dark)
+        } else if req >= 0i32 {
+            let note: str = "Required access: ${privilege_name(req.to_u8().to_u32())}"
+            v.text("admin_access_note", note, hs)
+        }
     })
     v.row("responses_hdr_row", ui.Box { h: .Hug, gap: 6.0, align: .Center }, |mut v| {
         ui.kit.section_heading(mut v, "responses_hdr", "SERVER RESPONSES", .Dark)
@@ -1060,24 +1911,22 @@ fn draw_password_panel(s: App, mut v: ui.View<Msg>) {
     v.col("pw_form_card", ui.Box { w: .Fill, h: .Hug, gap: 6.0, style: card_st }, |mut v| {
         section_header(mut v, "sec_pw", "Change password")
         let hs = hint_style(mut v)
-        let hint: str = "Change the password for '${s.settings.username}' (max 16 chars)."
+        let hint: str = if s.net.status == 2u8 {
+            "Change the password for '${s.settings.username}'. Enter the current password to confirm it is you.".clone()
+        } else {
+            "You are not connected to the server.".clone()
+        }
         v.text("pw_hint", hint, hs)
         draw_password_row(mut v, "pw_cur", "Current password", s.pw_current, FIELD_PW_CURRENT)
         draw_password_row(mut v, "pw_new", "New password", s.pw_new, FIELD_PW_NEW)
         draw_password_row(mut v, "pw_conf", "Confirm new password", s.pw_confirm, FIELD_PW_CONFIRM)
-        btn_primary_fill(mut v, "pw_change", "Change password", Msg.Action { id: ACT_PW_CHANGE })
+        btn_primary_fill_state(mut v, "pw_change", "Change password", s.pw_pending || s.net.status != 2u8, Msg.Action { id: ACT_PW_CHANGE })
+        if s.pw_status.len > 0u64 {
+            let tone: ui.kit.FeedbackTone = if s.pw_status_ok { .Ok } else { .Danger }
+            ui.kit.callout(mut v, "pw_status_callout", tone, "", s.pw_status.clone(), .Dark)
+        }
         if s.net.status != 2u8 {
             ui.kit.callout(mut v, "pw_offline_callout", .Warn, "", "Connect to the server before changing your password.", .Dark)
-        }
-    })
-    ui.kit.section_heading(mut v, "pw_resp_hdr", "SERVER RESPONSES", .Dark)
-    v.scroll("pw_resp", ui.Box { w: .Fill, h: .Fill, gap: 2.0, style: card_st }, |mut v| {
-        let start: u64 = if s.admin_responses.len() > 50u64 { s.admin_responses.len() - 50u64 } else { 0u64 }
-        let i: u64 = start
-        while i < s.admin_responses.len() {
-            let key: str = "pwresp_${i}"
-            v.text(key, s.admin_responses[i], ui.StyleId.none())
-            i += 1u64
         }
     })
 }
@@ -1089,10 +1938,23 @@ fn draw_maker_panel(s: App, mut v: ui.View<Msg>) {
             section_header(mut v, "sec_maker", "Map Maker")
             let hs = hint_style(mut v)
             v.text("maker_hint", "Ultima Online folder with radarcol.mul, mapN.mul / mapNLegacyMUL.uop, staidx and statics.", hs)
-            draw_field_row(mut v, "folder", "UO folder", s.maker_folder, FIELD_MAKER_FOLDER)
+            let lbl_st = label_style(mut v)
+            v.col("folder_wrap", ui.Box { w: .Fill, h: .Hug, gap: 2.0 }, |mut f| {
+                f.text("folder_lbl", "UO folder", lbl_st)
+                f.row("folder_row", ui.Box { w: .Fill, h: .Hug, gap: 6.0, align: .Center }, |mut r| {
+                    r.field("folder", "UO folder", s.maker_folder, input_field_spec(mut r), |move val: str| -> Msg { Msg.Field { id: FIELD_MAKER_FOLDER, value: val } })
+                    btn_secondary(mut r, "folder_browse", "Browse...", Msg.Action { id: ACT_MAKER_BROWSE })
+                })
+            })
             v.row("maker_btns", ui.Box { h: .Hug, gap: 6.0, align: .Center }, |mut v| {
-                btn_secondary(mut v, "scan", "Scan folder", Msg.Action { id: ACT_MAKER_SCAN })
-                btn_primary(mut v, "generate", "Generate all maps", Msg.Action { id: ACT_MAKER_GENERATE })
+                btn_secondary_state(mut v, "scan", "Scan folder", s.maker_running, Msg.Action { id: ACT_MAKER_SCAN })
+                let gen_lbl: str = if s.maker_running { "Generating..." } else { "Generate all maps" }
+                if s.maker_running {
+                    let mut_disabled = ui.kit.button(mut v, "generate", gen_lbl, ui.kit.ButtonStyle { kind: .Primary, size: .Sm, disabled: true }, .Dark, Msg.Action { id: ACT_MAKER_GENERATE })
+                    let _ = mut_disabled
+                } else {
+                    btn_primary(mut v, "generate", gen_lbl, Msg.Action { id: ACT_MAKER_GENERATE })
+                }
             })
             if s.maker_status.len > 0u64 {
                 ui.kit.callout(mut v, "maker_status_callout", .Info, "", s.maker_status.clone(), .Dark)
@@ -1108,8 +1970,30 @@ fn draw_maker_panel(s: App, mut v: ui.View<Msg>) {
             while i < s.maker_maps.len() {
                 let m = s.maker_maps[i]
                 let key: str = "mm_${i}"
-                let line: str = "${m.index}: ${m.name}  ${m.width}x${m.height}"
-                ui.kit.badge(mut v, key, line, .Neutral, .Dark)
+                let idx: u64 = i
+                v.col_ix(i, ui.Box { w: .Fill, h: .Hug, gap: 4.0 }, |mut r| {
+                    let line: str = "${m.index}: ${m.name}  ${m.width}x${m.height}"
+                    ui.kit.badge(mut r, key, line, .Neutral, .Dark)
+                    r.row("mm_btns", ui.Box { h: .Hug, gap: 4.0, align: .Center }, |mut b| {
+                        btn_secondary(mut b, "edit", "Edit", Msg.MakerEdit { index: idx })
+                        btn_danger(mut b, "remove", "Remove", Msg.MakerRemove { index: idx })
+                    })
+                })
+                if s.maker_edit_index == i.to_i64() {
+                    v.col("mm_edit", ui.Box { w: .Fill, h: .Hug, gap: 4.0, style: card_st }, |mut r| {
+                        let ls = label_style(mut r)
+                        r.text("mm_name_lbl", "Name", ls)
+                        r.field("mm_name", "Name", s.maker_edit_name, input_field_spec(mut r), |move val: str| -> Msg { Msg.MakerName { index: idx, value: val } })
+                        r.text("mm_width_lbl", "Width", ls)
+                        r.field("mm_width", "Width", s.maker_edit_width, input_field_spec(mut r), |move val: str| -> Msg { Msg.MakerWidth { index: idx, value: val } })
+                        r.text("mm_height_lbl", "Height", ls)
+                        r.field("mm_height", "Height", s.maker_edit_height, input_field_spec(mut r), |move val: str| -> Msg { Msg.MakerHeight { index: idx, value: val } })
+                        r.row("mm_edit_btns", ui.Box { h: .Hug, gap: 6.0, align: .Center }, |mut b| {
+                            btn_primary(mut b, "apply", "Apply", Msg.Action { id: ACT_MAKER_APPLY })
+                            btn_secondary(mut b, "cancel", "Cancel", Msg.Action { id: ACT_MAKER_CANCEL })
+                        })
+                    })
+                }
                 i += 1u64
             }
         })
@@ -1126,6 +2010,36 @@ fn draw_maker_panel(s: App, mut v: ui.View<Msg>) {
                 i += 1u64
             }
         })
+    })
+}
+
+fn draw_diagnostic_panel(s: App, mut v: ui.View<Msg>) {
+    let card_st = card_style(mut v)
+    v.row("log_actions", ui.Box { h: .Hug, gap: 6.0, align: .Center }, |mut v| {
+        btn_secondary(mut v, "log_save", "Save log", Msg.Action { id: ACT_LOG_SAVE })
+        btn_secondary(mut v, "log_clear", "Clear", Msg.Action { id: ACT_LOG_CLEAR })
+        let hs = hint_style(mut v)
+        v.text("log_count", "${s.log.len()} entries", hs)
+    })
+    draw_toggle_row(mut v, "log_autoscroll", "Auto scroll", s.settings.autoscroll, TOG_AUTOSCROLL)
+    if s.log_status.len > 0u64 {
+        let hs = hint_style(mut v)
+        v.text("log_status", s.log_status.clone(), hs)
+    }
+    v.scroll("log_scroll", ui.Box { w: .Fill, h: .Fill, gap: 2.0, style: card_st }, |mut v| {
+        if s.log.len() == 0u64 {
+            let hs = hint_style(mut v)
+            v.text("log_empty", "No log messages yet.", hs)
+        }
+        let start: u64 = if s.log.len() > 1000u64 { s.log.len() - 1000u64 } else { 0u64 }
+        let i: u64 = start
+        while i < s.log.len() {
+            let e = s.log[i]
+            let st = text_style(mut v, e.color)
+            let key: str = "log_${i}"
+            v.text(key, e.text.clone(), st)
+            i += 1u64
+        }
     })
 }
 
@@ -1372,6 +2286,7 @@ fn draw_panel_body(s: App, mut v: ui.View<Msg>) {
         Panel.MapMaker => draw_maker_panel(s, mut v)
         Panel.UserManager => draw_user_manager_panel(s, mut v)
         Panel.RoomManager => draw_room_manager_panel(s, mut v)
+        Panel.Diagnostic => draw_diagnostic_panel(s, mut v)
         Panel.None => ()
     }
 }
@@ -1417,7 +2332,21 @@ fn draw_status_bar(s: App, mut v: ui.View<Msg>) {
     let zoom_str: str = "Zoom: ${zoom_pct.to_i32()}%"
     let fps_str: str = if s.settings.showfps { "FPS: ${s.fps}" } else { "" }
     let hover: str = hover_text(s, s.tick_ms)
-    let extra: str = if hover.len > 0u64 { "  |  ${hover}" } else { "" }
+    let mouse_str: str = if s.view.free_view && s.view.inside {
+        let (mlat, mlmin, mlon, mlmin2, meast, msouth) = format_coords(s.facet, 0u32, 0u32, s.view.mouse_x, s.view.mouse_y)
+        let mns: str = if msouth { "S" } else { "N" }
+        let mew: str = if meast { "E" } else { "W" }
+        "Mouse: ${mlat}°${mlmin}' ${mns} ${mlon}°${mlmin2}' ${mew} | (${s.view.mouse_x},${s.view.mouse_y})"
+    } else {
+        "".clone()
+    }
+    let extra: str = if hover.len > 0u64 {
+        "  |  ${hover}".clone()
+    } else if mouse_str.len > 0u64 {
+        "  |  ${mouse_str}".clone()
+    } else {
+        "".clone()
+    }
     let bar_st = v.style(ui.Style {
         bg: .Some(ui.Theme.dark().surface)
         pad: ui.Insets { left: 10.0, top: 4.0, right: 10.0, bottom: 4.0 }
@@ -1458,10 +2387,13 @@ fn draw_root(s: App, mut v: ui.View<Msg>) {
     })
 }
 
-fn shell_ui(_s: App, mut sh: ui.app.Shell<Win, Msg>) {
-    sh.window(.Main, "Enhanced Map (Blood)", 1240.0, 820.0)
+fn shell_ui(s: App, mut sh: ui.app.Shell<Win, Msg>) {
+    sh.window(.Main, "Enhanced Map 1.6.0 (Blood)", 1240.0, 820.0)
     sh.on_change { w => Msg.Resize { w: w.w, h: w.h, scale: w.scale } }
-    sh.every("tick", std.time.millis(50), Msg.Tick)
+    let fps: u32 = if s.settings.fps < 1u32 { 1u32 } else if s.settings.fps > 120u32 { 120u32 } else { s.settings.fps }
+    let interval_ms: u64 = 1000u64 / fps.to_u64()
+    let clamped_ms: u64 = if interval_ms < 8u64 { 8u64 } else { interval_ms }
+    sh.every("tick", std.time.millis(clamped_ms.to_i64()), Msg.Tick)
 }
 
 fn draw_cb(_w: Win, s: App, mut v: ui.View<Msg>) {
@@ -1475,7 +2407,13 @@ fn apply_toggle(mut a: App, id: u8, on: bool) {
         TOG_REMEMBER_CRED => a.settings.remembercredentials = on
         TOG_REMEMBER_SERVER => a.settings.rememberserver = on
         TOG_AUTOLOGIN => a.settings.autologin = on
-        TOG_AUTORECONNECT => a.settings.autorreconnect = on
+        TOG_AUTORECONNECT => {
+            a.settings.autorreconnect = on
+            if !on {
+                a.net.reconnect_at_ms = 0u64
+                a.net.retry_count = 0u32
+            }
+        }
         TOG_SHOWHITS => a.settings.showhits = on
         TOG_SHOWSTAMINA => a.settings.showstamina = on
         TOG_SHOWMANA => a.settings.showmana = on
@@ -1511,18 +2449,44 @@ fn apply_toggle(mut a: App, id: u8, on: bool) {
     a.need_upload = true
 }
 
+fn truncate_utf8(s: str, max_bytes: u64) -> str {
+    if s.len <= max_bytes {
+        return s.clone()
+    }
+    let out: str = std.text.with_capacity(max_bytes)
+    let i: u64 = 0u64
+    while i < s.len {
+        let b = s.byte(i)
+        let clen: u64 = if b < 128u8 {
+            1u64
+        } else if (b >> 5u8) == 6u8 {
+            2u64
+        } else if (b >> 4u8) == 14u8 {
+            3u64
+        } else {
+            4u64
+        }
+        if i + clen > s.len || i + clen > max_bytes {
+            break
+        }
+        out.push(s[i..i + clen])
+        i += clen
+    }
+    out
+}
+
 fn apply_field(mut a: App, id: u8, value: str) {
     match id {
-        FIELD_CHAT => a.chat_input = value.clone()
-        FIELD_USERNAME => a.settings.username = value.clone()
-        FIELD_PASSWORD => a.settings.password = reconcile_password(a.settings.password, value)
-        FIELD_ROOM => a.settings.room = value.clone()
+        FIELD_CHAT => a.chat_input = truncate_utf8(value, 100u64)
+        FIELD_USERNAME => a.settings.username = truncate_utf8(value, 16u64)
+        FIELD_PASSWORD => a.settings.password = truncate_utf8(reconcile_password(a.settings.password, value), 16u64)
+        FIELD_ROOM => a.settings.room = truncate_utf8(value, 64u64)
         FIELD_IP => a.settings.ip = value.clone()
         FIELD_PORT => a.settings.port = value.clone()
         FIELD_CENTERUSER => a.settings.centeruser = value.clone()
         FIELD_FPS => {
             let v = parse_int_fallback(value, 30)
-            a.settings.fps = if v < 1 { 1u32 } else if v > 240 { 240u32 } else { v.to_u32() }
+            a.settings.fps = if v < 1 { 1u32 } else if v > 120 { 120u32 } else { v.to_u32() }
         }
         FIELD_SEARCH => a.search_query = value.clone()
         FIELD_COORD_X => a.coord_x = value.clone()
@@ -1531,21 +2495,34 @@ fn apply_field(mut a: App, id: u8, value: str) {
         FIELD_COORD_LATMIN => a.coord_lat_min = value.clone()
         FIELD_COORD_LONDEG => a.coord_lon_deg = value.clone()
         FIELD_COORD_LONMIN => a.coord_lon_min = value.clone()
-        FIELD_COORD_MAP => a.coord_map = value.clone()
         FIELD_LABEL_X => a.label_x = value.clone()
         FIELD_LABEL_Y => a.label_y = value.clone()
-        FIELD_LABEL_MAP => a.label_map = value.clone()
         FIELD_LABEL_TEXT => a.label_text = value.clone()
         FIELD_MARKER_DESC => a.marker_desc = value.clone()
         FIELD_MARKER_X => a.marker_x = value.clone()
         FIELD_MARKER_Y => a.marker_y = value.clone()
-        FIELD_MARKER_MAP => a.marker_map = value.clone()
-        FIELD_ADMIN_KEYWORD => a.admin_keyword = value.clone()
+        FIELD_ADMIN_KEYWORD => {
+            a.admin_keyword = value.clone()
+            sync_admin_args(mut a)
+        }
         FIELD_ADMIN_ARGS => a.admin_args = value.clone()
         FIELD_PW_CURRENT => a.pw_current = reconcile_password(a.pw_current, value)
         FIELD_PW_NEW => a.pw_new = reconcile_password(a.pw_new, value)
         FIELD_PW_CONFIRM => a.pw_confirm = reconcile_password(a.pw_confirm, value)
         FIELD_MAKER_FOLDER => a.maker_folder = value.clone()
+        FIELD_MARKER_FILTER => a.marker_filter = value.clone()
+        FIELD_MARKER_MAP => {
+            a.marker_map = value.clone()
+            a.marker_map_open = false
+        }
+        FIELD_COORD_MAP => {
+            a.coord_map = value.clone()
+            a.coord_map_open = false
+        }
+        FIELD_LABEL_MAP => {
+            a.label_map = value.clone()
+            a.label_map_open = false
+        }
         FIELD_UM_USERNAME => a.um_username = value.clone()
         FIELD_UM_PASSWORD => a.um_password = reconcile_password(a.um_password, value)
         FIELD_UM_ROOM => a.um_room = value.clone()
@@ -1778,14 +2755,133 @@ fn handle_manager_action(mut a: App, id: u8) {
     }
 }
 
+fn apply_maker_edit(mut a: App) {
+    if a.maker_edit_index < 0i64 {
+        return
+    }
+    let idx = a.maker_edit_index.to_u64()
+    if idx >= a.maker_maps.len() {
+        a.maker_edit_index = -1i64
+        return
+    }
+    let width: u32 = parse_uint_fallback(a.maker_edit_width, 0u32)
+    let height: u32 = parse_uint_fallback(a.maker_edit_height, 0u32)
+    if width == 0u32 || height == 0u32 {
+        a.maker_status = "Map ${a.maker_maps[idx].index} has an invalid size.".clone()
+        return
+    }
+    let name: str = std.text.trim(a.maker_edit_name).clone()
+    let final_name: str = if name.len > 0u64 { name } else { a.maker_maps[idx].name.clone() }
+    a.maker_maps[idx].name = final_name
+    a.maker_maps[idx].width = width
+    a.maker_maps[idx].height = height
+    a.maker_edit_index = -1i64
+    a.maker_edit_name = "".clone()
+    a.maker_edit_width = "".clone()
+    a.maker_edit_height = "".clone()
+    a.maker_status = "Map updated.".clone()
+    a.need_upload = true
+}
+
+fn find_building_under_mouse(a: App) -> Option<(u64, u64)> {
+    let mx: f32 = a.view.mouse_x.to_f32()
+    let my: f32 = a.view.mouse_y.to_f32()
+    let z: f32 = a.zoom()
+    let s: u64 = a.build_sets.len()
+    while s > 0u64 {
+        s -= 1u64
+        let set = a.build_sets[s]
+        if !set.enabled {
+            continue
+        }
+        if set.smart && z < 1.0 && a.settings.hidelessimportantplaces {
+            continue
+        }
+        let e: u64 = set.entries.len()
+        while e > 0u64 {
+            e -= 1u64
+            let entry = set.entries[e]
+            if !entry.enabled || !marker_visible(a, entry.map) {
+                continue
+            }
+            let half_w: f32 = if set.icon_w > 0u32 { (set.icon_w.to_f32() * 0.5) / z } else { 4.0 / z }
+            let half_h: f32 = if set.icon_h > 0u32 { (set.icon_h.to_f32() * 0.5) / z } else { 4.0 / z }
+            if mx >= entry.x.to_f32() - half_w && mx <= entry.x.to_f32() + half_w
+                && my >= entry.y.to_f32() - half_h && my <= entry.y.to_f32() + half_h {
+                return .Some((s, e))
+            }
+        }
+    }
+    .None
+}
+
 fn do_action(mut a: App, id: u8) {
+    a.context_open = false
+    if id >= ACT_CONTEXT_CLOSE && id <= ACT_CONTEXT_MARKER_MANAGER {
+        if id == ACT_CONTEXT_CREATE_MARKER {
+            if find_building_under_mouse(a) is .Some((si, ei)) {
+                let set_name = a.build_sets[si].name.clone()
+                let e = a.build_sets[si].entries[ei]
+                a.marker_category = set_name.clone()
+                a.marker_edit_category = set_name
+                a.marker_edit_index = ei.to_i64()
+                a.marker_desc = e.description.clone()
+                a.marker_x = "${e.x}"
+                a.marker_y = "${e.y}"
+                a.marker_map = "${e.map}"
+                a.marker_show_name = e.show_name
+            } else {
+                a.marker_edit_index = -1i64
+                a.marker_edit_category = "".clone()
+                a.marker_desc = "".clone()
+                a.marker_x = "${a.view.mouse_x}"
+                a.marker_y = "${a.view.mouse_y}"
+                a.marker_map = "${a.facet}"
+                a.marker_show_name = false
+            }
+            if a.marker_category.len == 0u64 && a.build_sets.len() > 0u64 {
+                a.marker_category = a.build_sets[0u64].name.clone()
+            }
+            a.panel = Panel.Markers
+            update_view_dims(mut a)
+            a.need_upload = true
+        } else if id == ACT_CONTEXT_MARKER_MANAGER {
+            a.marker_show_all = true
+            if a.marker_category.len == 0u64 && a.build_sets.len() > 0u64 {
+                a.marker_category = a.build_sets[0u64].name.clone()
+            }
+            a.panel = Panel.Markers
+            update_view_dims(mut a)
+            a.need_upload = true
+        }
+        return
+    }
     if id >= ACT_USERS && id <= ACT_RM_CLEAR_OUTPUT {
         handle_manager_action(mut a, id)
         return
     }
     if id == ACT_CONNECT {
         if a.net.status == 0u8 {
-            a.need_connect = true
+            let username = std.text.trim(a.settings.username)
+            let port_i: i32 = parse_int_fallback(a.settings.port, 0)
+            let ip = std.text.trim(a.settings.ip)
+            let bad: str = if username.len == 0u64 || a.settings.password.len == 0u64 {
+                "Username and password are required.".clone()
+            } else if ip.len == 0u64 || port_i < 1 || port_i > 65535 {
+                "Failed to connect. Check the server address, port and credentials.".clone()
+            } else {
+                "".clone()
+            }
+            if bad.len > 0u64 {
+                a.net.last_error = bad
+                if a.panel != Panel.Settings {
+                    a.panel = Panel.Settings
+                    update_view_dims(mut a)
+                }
+                a.need_upload = true
+            } else {
+                a.need_connect = true
+            }
         } else {
             a.need_disconnect = true
         }
@@ -1808,9 +2904,28 @@ fn do_action(mut a: App, id: u8) {
         open_panel(mut a, Panel.Labels)
     } else if id == ACT_ADMIN {
         open_panel(mut a, Panel.Admin)
+        sync_admin_args(mut a)
     } else if id == ACT_PASSWORD {
         open_panel(mut a, Panel.Password)
     } else if id == ACT_MAPMAKER {
+        let opening: bool = a.panel != Panel.MapMaker
+        if opening {
+            a.need_remove_maps = true
+            a.maps.clear()
+            a.maps_loaded_from_manifest = false
+            a.map_loaded = false
+            a.map_failed = false
+            a.map_error = "".clone()
+            a.maker_maps.clear()
+            a.maker_edit_index = -1i64
+            a.maker_running = false
+            a.maker_gen_ok = true
+            a.maker_log.clear()
+            a.maker_status = "".clone()
+            if std.text.trim(a.maker_folder).len > 0u64 {
+                a.need_maker_scan = true
+            }
+        }
         open_panel(mut a, Panel.MapMaker)
     } else if id == ACT_CLOSE_PANEL {
         a.panel = Panel.None
@@ -1833,6 +2948,11 @@ fn do_action(mut a: App, id: u8) {
             let p = pkt_chat(msg, a.settings.namecolor)
             a.enqueue(p)
             a.chat_input = "".clone()
+        }
+    } else if id == ACT_CHAT_NEWLINE {
+        if a.chat_input.len < 100u64 {
+            a.chat_input.push("\n")
+            a.need_upload = true
         }
     } else if id == ACT_ADD_LOCAL_PIN {
         a.pins.push(PinEntry {
@@ -1904,16 +3024,9 @@ fn do_action(mut a: App, id: u8) {
         a.coord_lon_deg = "0".clone()
         a.coord_lon_min = "0".clone()
         a.coord_map = "0".clone()
-        a.view.followed = "".clone()
-        a.coord_mode = 0u8
-        a.view.x = 0.0
-        a.view.y = 0.0
-        if a.facet != 0u32 {
-            a.facet = 0u32
-            a.map_loaded = false
-            a.need_map_load = true
-        }
-        a.clamp_view()
+        a.coord_map_open = false
+        a.coord_lat_south = false
+        a.coord_lon_east = false
         a.need_upload = true
     } else if id == ACT_COORD_MODE_XY {
         a.coord_mode = 0u8
@@ -1936,6 +3049,7 @@ fn do_action(mut a: App, id: u8) {
                     a.build_sets[si].entries[ei].map = map
                     a.build_sets[si].entries[ei].enabled = true
                     a.build_sets[si].entries[ei].show_name = a.marker_show_name
+                    a.build_sets[si].entries[ei].is_town = is_town
                     a.build_sets[si].entries[ei].is_uoam = false
                 }
             } else {
@@ -1951,16 +3065,19 @@ fn do_action(mut a: App, id: u8) {
                 })
             }
             a.marker_edit_index = -1i64
+            a.marker_edit_category = "".clone()
             a.need_marker_save = true
             a.need_upload = true
         }
     } else if id == ACT_MARKER_NEW {
         a.marker_edit_index = -1i64
+        a.marker_edit_category = "".clone()
         a.marker_desc = "".clone()
         a.marker_x = "${a.view.mouse_x}"
         a.marker_y = "${a.view.mouse_y}"
         a.marker_map = "${a.facet}"
         a.marker_show_name = false
+        a.marker_map_open = false
     } else if id == ACT_MARKER_SAVE {
         a.need_marker_save = true
         a.add_log("Saving markers and houses...", 0xCCCCCCu32)
@@ -1996,8 +3113,38 @@ fn do_action(mut a: App, id: u8) {
     } else if id == ACT_ADMIN_SEND {
         let kw: str = std.text.trim(a.admin_keyword)
         if kw.len > 0u64 {
-            let args = parse_args_line(a.admin_args)
-            if a.net.status == 2u8 && a.net.can_send {
+            let req = server_command_required(kw)
+            if a.net.status != 2u8 || !a.net.can_send {
+                a.admin_responses.push("Connect to the server before sending commands.".clone())
+            } else if req >= 0i32 && a.net.access_level < req.to_u8() {
+                a.admin_responses.push("You do not have enough privileges for this command.".clone())
+            } else if req >= 0i32 {
+                let specs = server_cmd_args(kw)
+                let args: Vec<str> = []
+                let ai: u64 = 0u64
+                let bad_arg: str = "".clone()
+                while ai < specs.len() {
+                    let spec = specs[ai]
+                    let val: str = if ai < a.admin_arg_values.len() { std.text.trim(a.admin_arg_values[ai]).clone() } else { "".clone() }
+                    if spec.required && val.len == 0u64 {
+                        bad_arg = "'${spec.label}' is required.".clone()
+                        break
+                    }
+                    args.push(val)
+                    ai += 1u64
+                }
+                if bad_arg.len > 0u64 {
+                    a.admin_responses.push(bad_arg)
+                } else {
+                    while args.len() > 0u64 && args[args.len() - 1u64].len == 0u64 {
+                        let _ = args.try_remove(args.len() - 1u64)
+                    }
+                    let slice: [str] = args.view_of()
+                    let p = pkt_remote(kw, slice)
+                    a.enqueue(p)
+                }
+            } else {
+                let args = parse_args_line(a.admin_args)
                 let slice: [str] = args.view_of()
                 let p = pkt_remote(kw, slice)
                 a.enqueue(p)
@@ -2007,28 +3154,132 @@ fn do_action(mut a: App, id: u8) {
         let cur: str = a.pw_current
         let pw: str = a.pw_new
         let cf: str = a.pw_confirm
-        if a.net.status != 2u8 || !a.net.can_send {
-            a.add_log("Connect to the server before changing your password.", 0xFFB060u32)
+        if a.pw_pending {
+            // ignore repeated click while waiting for server reply
+        } else if a.net.status != 2u8 || !a.net.can_send {
+            a.pw_status = "You are not connected to the server.".clone()
+            a.pw_status_ok = false
         } else if cur.len == 0u64 || pw.len == 0u64 {
-            a.add_log("Enter your current password and the new password.", 0xFFB060u32)
+            a.pw_status = "Enter your current password and the new password.".clone()
+            a.pw_status_ok = false
         } else if pw.len > 16u64 {
-            a.add_log("Max password length is 16 characters.", 0xFFB060u32)
+            a.pw_status = "Max password length is 16 characters.".clone()
+            a.pw_status_ok = false
         } else if pw != cf {
-            a.add_log("The new passwords do not match.", 0xFFB060u32)
+            a.pw_status = "The new passwords do not match.".clone()
+            a.pw_status_ok = false
         } else if pw == cur {
-            a.add_log("The new password must be different from the current one.", 0xFFB060u32)
+            a.pw_status = "The new password must be different from the current one.".clone()
+            a.pw_status_ok = false
         } else {
             let args: Vec<str> = []
             args.push(cur.clone())
             args.push(pw.clone())
             send_remote_vec(mut a, "changepassword", args)
             a.new_password = pw.clone()
+            a.pw_pending = true
+            a.pw_pending_since_ms = a.tick_ms
+            a.pw_status = "Changing password...".clone()
+            a.pw_status_ok = true
             a.add_log("Changing password...", 0xDDDDDD32u32)
         }
     } else if id == ACT_MAKER_SCAN {
         a.need_maker_scan = true
+    } else if id == ACT_MAKER_BROWSE {
+        a.need_maker_browse = true
     } else if id == ACT_MAKER_GENERATE {
         a.need_map_generate = true
+    } else if id == ACT_MAKER_APPLY {
+        apply_maker_edit(mut a)
+    } else if id == ACT_MAKER_CANCEL {
+        a.maker_edit_index = -1i64
+        a.maker_edit_name = "".clone()
+        a.maker_edit_width = "".clone()
+        a.maker_edit_height = "".clone()
+        a.need_upload = true
+    } else if id == ACT_LOG {
+        open_panel(mut a, Panel.Diagnostic)
+    } else if id == ACT_LOG_CLEAR {
+        a.log.clear()
+        a.log_status = "".clone()
+        a.need_upload = true
+    } else if id == ACT_LOG_SAVE {
+        a.need_log_save = true
+    } else if id == ACT_CLIP_EXPORT {
+        a.need_clipboard_export = true
+    } else if id == ACT_CLIP_IMPORT {
+        a.need_clipboard_import = true
+    } else if id == ACT_DISCORD {
+        a.need_open_discord = true
+    } else if id == ACT_CENTER_USER_TOGGLE {
+        a.center_user_open = !a.center_user_open
+        a.need_upload = true
+    } else if id == ACT_COORD_MAP_TOGGLE {
+        a.coord_map_open = !a.coord_map_open
+        a.need_upload = true
+    } else if id == ACT_LABEL_MAP_TOGGLE {
+        a.label_map_open = !a.label_map_open
+        a.need_upload = true
+    } else if id == ACT_MARKER_MAP_TOGGLE {
+        a.marker_map_open = !a.marker_map_open
+        a.need_upload = true
+    } else if id == ACT_MARKER_ALL {
+        a.marker_show_all = !a.marker_show_all
+        a.marker_edit_index = -1i64
+        a.need_upload = true
+    } else if id == ACT_MARKER_ENABLE_ALL {
+        let si: u64 = 0u64
+        while si < a.build_sets.len() {
+            a.build_sets[si].enabled = true
+            let ei: u64 = 0u64
+            while ei < a.build_sets[si].entries.len() {
+                a.build_sets[si].entries[ei].enabled = true
+                ei += 1u64
+            }
+            si += 1u64
+        }
+        a.need_marker_save = true
+        a.need_upload = true
+    } else if id == ACT_MARKER_DISABLE_ALL {
+        let si: u64 = 0u64
+        while si < a.build_sets.len() {
+            a.build_sets[si].enabled = false
+            let ei: u64 = 0u64
+            while ei < a.build_sets[si].entries.len() {
+                a.build_sets[si].entries[ei].enabled = false
+                ei += 1u64
+            }
+            si += 1u64
+        }
+        a.need_marker_save = true
+        a.need_upload = true
+    } else if id == ACT_MARKER_SHOW_NAMES {
+        let si: u64 = 0u64
+        while si < a.build_sets.len() {
+            let ei: u64 = 0u64
+            while ei < a.build_sets[si].entries.len() {
+                a.build_sets[si].entries[ei].show_name = true
+                ei += 1u64
+            }
+            si += 1u64
+        }
+        a.need_marker_save = true
+        a.need_upload = true
+    } else if id == ACT_MARKER_HIDE_NAMES {
+        let si: u64 = 0u64
+        while si < a.build_sets.len() {
+            let ei: u64 = 0u64
+            while ei < a.build_sets[si].entries.len() {
+                a.build_sets[si].entries[ei].show_name = false
+                ei += 1u64
+            }
+            si += 1u64
+        }
+        a.need_marker_save = true
+        a.need_upload = true
+    } else if id == ACT_MARKER_REFRESH {
+        a.defs_loaded = false
+        a.need_defs_load = true
     } else if id == ACT_SETTINGS_SAVE {
         a.need_config_save = true
         a.add_log("Settings saved.", 0xCCCCCCu32)
@@ -2078,7 +3329,10 @@ fn handle_key_code(mut a: App, code: u8) {
     } else if code == 5u8 {
         do_action(mut a, ACT_SIGNAL_SEND)
     } else if code == 6u8 {
-        if a.panel != Panel.None {
+        if a.context_open {
+            a.context_open = false
+            a.need_upload = true
+        } else if a.panel != Panel.None {
             a.panel = Panel.None
             update_view_dims(mut a)
             a.need_upload = true
@@ -2121,6 +3375,14 @@ fn update_ui(mut a: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
                 a.fps = a.fps_window_frames
                 a.fps_window_frames = 0u32
                 a.fps_window_start = a.tick_ms
+            }
+            if a.panel == Panel.UserManager && !is_server_admin(a) {
+                a.panel = Panel.None
+                update_view_dims(mut a)
+            }
+            if (a.panel == Panel.RoomManager || a.panel == Panel.Admin) && !is_room_admin(a) {
+                a.panel = Panel.None
+                update_view_dims(mut a)
             }
             auto_follow_tick(mut a)
             // prune transient effects occasionally
@@ -2219,6 +3481,7 @@ fn update_ui(mut a: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             a.need_upload = true
         }
         Msg.MapSelect { index } => {
+            a.context_open = false
             if a.facet != index {
                 a.facet = index
                 a.map_loaded = false
@@ -2228,6 +3491,7 @@ fn update_ui(mut a: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             }
         }
         Msg.UserAction { index, action } => {
+            a.context_open = false
             if index < a.users.len() {
                 if action == 0u8 {
                     let nm = a.users[index].name.clone()
@@ -2259,7 +3523,13 @@ fn update_ui(mut a: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             }
         }
         Msg.PinRemove { index } => {
+            a.context_open = false
             if index < a.pins.len() {
+                let p = a.pins[index]
+                if p.shared && p.owner.len == 0u64 && a.net.status == 2u8 && a.net.can_send {
+                    let pkt = pkt_shared_remove(p.x.to_u16(), p.y.to_u16(), p.map.to_u8())
+                    a.enqueue(pkt)
+                }
                 let _ = a.pins.try_remove(index)
                 a.need_upload = true
             }
@@ -2269,10 +3539,11 @@ fn update_ui(mut a: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         }
         Msg.MarkerCategoryPick { index } => {
             if index < a.build_sets.len() {
-                a.marker_category = a.build_sets[index].name.clone()
-                a.marker_edit_index = -1i64
+                move_editing_marker_to_set(mut a, index)
             }
+            a.marker_show_all = false
             a.marker_category_open = false
+            a.need_upload = true
         }
         Msg.MarkerCategoryCycle { delta } => {
             if a.build_sets.len() > 0u64 {
@@ -2291,47 +3562,48 @@ fn update_ui(mut a: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
                 a.need_upload = true
             }
         }
-        Msg.MarkerToggleEntry { entry_index, on } => {
-            let ix = find_set_index(a, a.marker_category)
-            if ix >= 0i64 {
-                let si = ix.to_u64()
-                if entry_index < a.build_sets[si].entries.len() {
-                    a.build_sets[si].entries[entry_index].enabled = on
-                    a.need_marker_save = true
-                    a.need_upload = true
-                }
+        Msg.MarkerToggleEntry { set_index, entry_index, on } => {
+            if set_index < a.build_sets.len() && entry_index < a.build_sets[set_index].entries.len() {
+                a.build_sets[set_index].entries[entry_index].enabled = on
+                a.need_marker_save = true
+                a.need_upload = true
             }
         }
-        Msg.MarkerEdit { entry_index } => {
-            let ix = find_set_index(a, a.marker_category)
-            if ix >= 0i64 {
-                let si = ix.to_u64()
-                if entry_index < a.build_sets[si].entries.len() {
-                    let e = a.build_sets[si].entries[entry_index]
-                    a.marker_desc = e.description.clone()
-                    a.marker_x = "${e.x}"
-                    a.marker_y = "${e.y}"
-                    a.marker_map = "${e.map}"
-                    a.marker_show_name = e.show_name
-                    a.marker_edit_index = entry_index.to_i64()
-                }
+        Msg.MarkerToggleName { set_index, entry_index, on } => {
+            if set_index < a.build_sets.len() && entry_index < a.build_sets[set_index].entries.len() {
+                a.build_sets[set_index].entries[entry_index].show_name = on
+                a.need_marker_save = true
+                a.need_upload = true
             }
         }
-        Msg.MarkerDelete { entry_index } => {
-            let ix = find_set_index(a, a.marker_category)
-            if ix >= 0i64 {
-                let si = ix.to_u64()
-                if entry_index < a.build_sets[si].entries.len() {
-                    let _ = a.build_sets[si].entries.try_remove(entry_index)
-                    if a.marker_edit_index == entry_index.to_i64() {
-                        a.marker_edit_index = -1i64
-                    }
-                    a.need_marker_save = true
-                    a.need_upload = true
+        Msg.MarkerEdit { set_index, entry_index } => {
+            if set_index < a.build_sets.len() && entry_index < a.build_sets[set_index].entries.len() {
+                let e = a.build_sets[set_index].entries[entry_index]
+                a.marker_desc = e.description.clone()
+                a.marker_x = "${e.x}"
+                a.marker_y = "${e.y}"
+                a.marker_map = "${e.map}"
+                a.marker_show_name = e.show_name
+                a.marker_edit_index = entry_index.to_i64()
+                a.marker_edit_category = a.build_sets[set_index].name.clone()
+                a.marker_category = a.build_sets[set_index].name.clone()
+                a.marker_map_open = false
+                a.need_upload = true
+            }
+        }
+        Msg.MarkerDelete { set_index, entry_index } => {
+            if set_index < a.build_sets.len() && entry_index < a.build_sets[set_index].entries.len() {
+                let _ = a.build_sets[set_index].entries.try_remove(entry_index)
+                if a.marker_edit_category == a.build_sets[set_index].name && a.marker_edit_index == entry_index.to_i64() {
+                    a.marker_edit_index = -1i64
+                    a.marker_edit_category = "".clone()
                 }
+                a.need_marker_save = true
+                a.need_upload = true
             }
         }
         Msg.SearchGo { set_index, entry_index } => {
+            a.context_open = false
             if set_index < a.build_sets.len() && entry_index < a.build_sets[set_index].entries.len() {
                 let e = a.build_sets[set_index].entries[entry_index]
                 a.view.free_view = true
@@ -2397,6 +3669,83 @@ fn update_ui(mut a: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
                 }
             }
         }
+        Msg.ZoomPreset { index } => {
+            a.context_open = false
+            a.set_zoom(index)
+        }
+        Msg.ContextOpen { x, y } => {
+            a.context_open = true
+            a.context_x = x
+            a.context_y = y
+            a.view.inside = true
+            a.view.mouse_sx = x
+            a.view.mouse_sy = y
+            let (wx, wy) = world_from_screen(a, x, y)
+            a.view.mouse_x = wx.to_i32()
+            a.view.mouse_y = wy.to_i32()
+            a.need_upload = true
+        }
+        Msg.CenterUserPick { name } => {
+            a.settings.centeruser = name.clone()
+            if name.len > 0u64 {
+                a.view.followed = name.clone()
+                a.view.free_view = false
+                auto_follow_tick(mut a)
+            } else {
+                a.view.followed = "".clone()
+                a.view.free_view = true
+            }
+            a.center_user_open = false
+            a.need_upload = true
+        }
+        Msg.AdminPick { keyword } => {
+            a.admin_keyword = keyword
+            a.admin_args = "".clone()
+            a.admin_arg_values.clear()
+            sync_admin_args(mut a)
+            a.need_upload = true
+        }
+        Msg.AdminArg { index, value } => {
+            if index < a.admin_arg_values.len() {
+                a.admin_arg_values[index] = value
+            }
+        }
+        Msg.AdminArgPassword { index, value } => {
+            if index < a.admin_arg_values.len() {
+                let old = a.admin_arg_values[index].clone()
+                a.admin_arg_values[index] = reconcile_password(old, value)
+            }
+        }
+        Msg.MakerEdit { index } => {
+            if index < a.maker_maps.len() {
+                let m = a.maker_maps[index]
+                a.maker_edit_index = index.to_i64()
+                a.maker_edit_name = m.name.clone()
+                a.maker_edit_width = "${m.width}"
+                a.maker_edit_height = "${m.height}"
+                a.need_upload = true
+            }
+        }
+        Msg.MakerName { index: _, value } => {
+            a.maker_edit_name = value
+        }
+        Msg.MakerWidth { index: _, value } => {
+            a.maker_edit_width = value
+        }
+        Msg.MakerHeight { index: _, value } => {
+            a.maker_edit_height = value
+        }
+        Msg.MakerRemove { index } => {
+            if index < a.maker_maps.len() {
+                let _ = a.maker_maps.try_remove(index)
+                if a.maker_edit_index == index.to_i64() {
+                    a.maker_edit_index = -1i64
+                } else if a.maker_edit_index > index.to_i64() {
+                    a.maker_edit_index -= 1i64
+                }
+                a.need_upload = true
+            }
+        }
     }
 }
 
@@ -2449,6 +3798,7 @@ fn disconnect_net(mut a: App, mut io: IoState, auto_reconnect: bool) needs { std
     a.clear_users()
     a.clear_shared_labels()
     a.pending_chat.clear()
+    a.outgoing.clear()
     let now = now_ms()
     a.tick_ms = now
     if auto_reconnect {
@@ -2503,6 +3853,9 @@ fn connect_attempt(mut a: App, mut io: IoState, manual: bool) needs { std.sys.Ne
         a.net.last_error = "Username and password are required.".clone()
         a.sys_msg(a.net.last_error.clone())
         a.net.status = 0u8
+        if !manual && a.settings.autorreconnect {
+            schedule_reconnect(mut a, now)
+        }
         return
     }
     let resolved = resolve_address(a)
@@ -2510,6 +3863,9 @@ fn connect_attempt(mut a: App, mut io: IoState, manual: bool) needs { std.sys.Ne
         a.net.last_error = "Invalid server address or port.".clone()
         a.sys_msg(a.net.last_error.clone())
         a.net.status = 0u8
+        if !manual && a.settings.autorreconnect {
+            schedule_reconnect(mut a, now)
+        }
         return
     }
     let addr = resolved.unwrap_or((std.sys.SocketAddr.localhost(0u16), 0u16))
@@ -2551,6 +3907,9 @@ fn connect_attempt(mut a: App, mut io: IoState, manual: bool) needs { std.sys.Ne
         a.net.status = 0u8
         a.net.last_error = "Failed to configure socket.".clone()
         a.sys_msg(a.net.last_error.clone())
+        if !manual && a.settings.autorreconnect {
+            schedule_reconnect(mut a, now)
+        }
         return
     }
     io.has_socket = true
@@ -2695,6 +4054,10 @@ fn network_tick(mut a: App, mut io: IoState) -> bool needs { std.sys.Net, std.sy
     a.tick_ms = now
     let changed = false
     // Pending reconnect due?
+    if a.net.reconnect_at_ms > 0u64 && !a.settings.autorreconnect {
+        a.net.reconnect_at_ms = 0u64
+        a.net.retry_count = 0u32
+    }
     if a.net.status == 0u8 && a.net.reconnect_at_ms > 0u64 && now >= a.net.reconnect_at_ms {
         a.net.reconnect_at_ms = 0u64
         connect_attempt(mut a, mut io, false)
@@ -2729,7 +4092,9 @@ fn network_tick(mut a: App, mut io: IoState) -> bool needs { std.sys.Net, std.sy
     }
     if a.need_disconnect {
         a.need_disconnect = false
-        disconnect_net(mut a, mut io, false)
+        let auto = a.need_disconnect_auto
+        a.need_disconnect_auto = false
+        disconnect_net(mut a, mut io, auto)
         changed = true
     }
     if a.need_connect {
@@ -2741,20 +4106,104 @@ fn network_tick(mut a: App, mut io: IoState) -> bool needs { std.sys.Net, std.sy
     changed
 }
 
-fn process_effects(mut r: ui.app.Runner<Win, Msg>, mut a: App, mut io: IoState) -> bool needs { ui.WindowHost, std.sys.Host } {
+fn process_effects(mut r: ui.app.Runner<Win, Msg>, mut a: App, mut io: IoState) -> bool needs { ui.WindowHost, ui.desktop.Host, std.sys.Host } {
     let changed = false
     let now: u64 = now_ms()
     a.tick_ms = now
+    a.now_hhmm = current_hhmm()
 
     if a.need_disconnect {
         a.need_disconnect = false
-        disconnect_net(mut a, mut io, false)
+        let auto = a.need_disconnect_auto
+        a.need_disconnect_auto = false
+        disconnect_net(mut a, mut io, auto)
         changed = true
     }
     if a.need_connect {
         a.need_connect = false
         connect_attempt(mut a, mut io, true)
         changed = true
+    }
+    if a.pw_pending && now >= a.pw_pending_since_ms + 15000u64 {
+        a.pw_pending = false
+        a.pw_status = "The server did not respond. Try again.".clone()
+        a.pw_status_ok = false
+        a.new_password = "".clone()
+        a.add_log(a.pw_status.clone(), 0xFFB060u32)
+        a.need_upload = true
+        changed = true
+    }
+    if a.need_log_save {
+        a.need_log_save = false
+        let path = std.path.join(current_cwd(), "enhancedmap-log.txt")
+        let exists: bool = try { std.sys.Fs.exists(path)? } catch { err => false }
+        let content: str = if exists {
+            let old: Option<str> = try { .Some(std.sys.Fs.read_text(path)?) } catch { err => .None }
+            if old is .Some(t) { t } else { "".clone() }
+        } else {
+            "".clone()
+        }
+        if content.len > 0u64 {
+            content.push("\n")
+        }
+        content.push("settings log\n\n")
+        let i: u64 = 0u64
+        while i < a.log.len() {
+            content.push(a.log[i].text)
+            content.push("\n")
+            i += 1u64
+        }
+        let saved: bool = try {
+            std.sys.Fs.write_atomic(path, content)?
+            true
+        } catch { err => false }
+        a.log_status = if saved { "Log saved to enhancedmap-log.txt.".clone() } else { "Unable to write enhancedmap-log.txt.".clone() }
+        a.need_upload = true
+        changed = true
+    }
+    if a.need_clipboard_export {
+        a.need_clipboard_export = false
+        let text: str = connection_share_text(a)
+        let ok: bool = false
+        r.with_window(Win.Main, |mut sh: ui.Window| {
+            ok = sh.clipboard_write(text.clone())
+        })
+        if ok {
+            a.conn_share_status = "Connection settings copied to clipboard.".clone()
+            a.conn_share_ok = true
+        } else {
+            a.conn_share_status = "Unable to write to clipboard.".clone()
+            a.conn_share_ok = false
+        }
+        a.need_upload = true
+        changed = true
+    }
+    if a.need_clipboard_import {
+        a.need_clipboard_import = false
+        let text: Option<str> = .None
+        r.with_window(Win.Main, |mut sh: ui.Window| {
+            text = sh.clipboard_read()
+        })
+        if text is .Some(raw) {
+            if apply_connection_share(mut a, raw) {
+                a.conn_share_status = "Connection settings imported from clipboard.".clone()
+                a.conn_share_ok = true
+            } else {
+                a.conn_share_status = "Clipboard does not contain valid connection settings.".clone()
+                a.conn_share_ok = false
+            }
+        } else {
+            a.conn_share_status = "Unable to read from clipboard.".clone()
+            a.conn_share_ok = false
+        }
+        a.need_upload = true
+        changed = true
+    }
+    if a.need_open_discord {
+        a.need_open_discord = false
+        let _ = try {
+            ui.desktop.open_url("https://discord.gg/QvqzkB95G4")?
+        } catch { err => () }
     }
     if a.need_config_save {
         a.need_config_save = false
@@ -2771,6 +4220,49 @@ fn process_effects(mut r: ui.app.Runner<Win, Msg>, mut a: App, mut io: IoState) 
         save_definitions(a)
         changed = true
     }
+    if a.need_remove_maps {
+        a.need_remove_maps = false
+        a.remove_maps_files()
+        a.need_upload = true
+        changed = true
+    }
+    if a.need_maker_browse {
+        a.need_maker_browse = false
+        let current = std.text.trim(a.maker_folder)
+        let start: Option<str> = if current.len > 0u64 {
+            let ok: bool = try { std.sys.Fs.exists(current)? } catch { err => false }
+            if ok { .Some(current.clone()) } else { .None }
+        } else {
+            .None
+        }
+        let picked: Option<Vec<str>> = try {
+            ui.desktop.open_files(ui.desktop.OpenFileOptions {
+                title: .Some("Select the Ultima Online directory"),
+                prompt: .Some("Select folder"),
+                directory: start,
+                can_choose_files: false,
+                can_choose_directories: true,
+                allows_multiple: false,
+                allowed_extensions: []
+            })?
+        } catch {
+            err => {
+                if err is ui.desktop.Error.Unsupported {
+                    a.maker_status = "Folder picker is not available on this platform; type the path instead.".clone()
+                } else {
+                    a.maker_status = "Unable to open the folder picker.".clone()
+                }
+                .None
+            }
+        }
+        if picked is .Some(paths) {
+            if paths.len() > 0u64 {
+                a.maker_folder = paths[0u64].clone()
+                a.need_maker_scan = true
+            }
+        }
+        changed = true
+    }
     if a.need_maker_scan {
         a.need_maker_scan = false
         a.maker_log.clear()
@@ -2780,6 +4272,7 @@ fn process_effects(mut r: ui.app.Runner<Win, Msg>, mut a: App, mut io: IoState) 
         } else {
             let found = list_map_candidates(folder)
             a.maker_maps = found
+            a.maker_edit_index = -1i64
             if a.maker_maps.len() == 0u64 {
                 a.maker_status = "No map files (mapN.mul / mapNLegacyMUL.uop) found.".clone()
             } else {
@@ -2791,45 +4284,87 @@ fn process_effects(mut r: ui.app.Runner<Win, Msg>, mut a: App, mut io: IoState) 
     if a.need_map_generate {
         a.need_map_generate = false
         let folder = std.text.trim(a.maker_folder)
-        a.maker_log.clear()
-        if folder.len == 0u64 {
+        if a.maker_running {
+            // generation already in progress; ignore repeated click
+        } else if a.maker_edit_index >= 0i64 {
+            apply_maker_edit(mut a)
+        } else if folder.len == 0u64 {
             a.maker_status = "Enter the Ultima Online folder first.".clone()
+            changed = true
         } else {
+            a.maker_log.clear()
             if a.maker_maps.len() == 0u64 {
                 a.maker_maps = list_map_candidates(folder)
             }
-            let maps_dir = std.path.join(a.base_dir, "Maps")
-            a.maker_status = "Generating maps...".clone()
-            let outcome = generate_maps(a.maker_maps.clone(), folder, maps_dir)
-            for line in outcome.logs {
+            if a.maker_maps.len() == 0u64 {
+                a.maker_status = "No maps to generate.".clone()
+                changed = true
+            } else {
+                a.maker_status = "Generating maps...".clone()
+                a.maker_log.push("Maps found: ${a.maker_maps.len()}".clone())
+                a.maker_log.push("Starting map creation...".clone())
+                a.maker_gen_index = 0u64
+                a.maker_gen_folder = folder.clone()
+                a.maker_gen_ok = true
+                a.maker_running = true
+                changed = true
+            }
+        }
+    }
+    if a.maker_running {
+        if a.maker_gen_index < a.maker_maps.len() {
+            let idx = a.maker_gen_index
+            let map = a.maker_maps[idx]
+            a.maker_log.push("Current map: ${map.name} (${map.width}x${map.height})".clone())
+            let maps_dir = std.path.join(a.data_dir, "Maps")
+            let one = generate_map_one(map, a.maker_gen_folder.clone(), maps_dir)
+            if !one.ok {
+                a.maker_gen_ok = false
+            }
+            for line in one.logs {
                 a.maker_log.push(line.clone())
             }
-            if outcome.ok && a.maker_maps.len() > 0u64 {
-                // Record generated maps in maps.xml and select the first.
+            a.maker_gen_index += 1u64
+            a.need_upload = true
+            changed = true
+        } else {
+            a.maker_running = false
+            if a.maker_maps.len() > 0u64 {
+                // Like the .NET client, record every map row in maps.xml even if some
+                // individual map failed to generate, and select the first entry.
                 a.maps.clear()
-                for m in a.maker_maps {
+                let mi: u64 = 0u64
+                while mi < a.maker_maps.len() {
+                    let m = a.maker_maps[mi]
                     a.maps.push(m.clone())
+                    mi += 1u64
                 }
+                a.maps_loaded_from_manifest = true
                 a.facet = a.maps[0u64].index
-                if a.maker_log.len() > 0u64 {
-                    a.maker_log.push("Done!".clone())
-                }
-                a.maker_status = "Map generation complete.".clone()
                 let _ = save_maps(a)
                 a.map_loaded = false
+                a.map_failed = false
                 a.need_map_load = true
                 a.view.x = a.maps[0u64].width.to_f32() * 0.5
                 a.view.y = a.maps[0u64].height.to_f32() * 0.5
                 a.view.free_view = true
                 a.need_upload = true
+                if a.maker_gen_ok {
+                    if a.maker_log.len() > 0u64 {
+                        a.maker_log.push("Done!".clone())
+                    }
+                    a.maker_status = "Map generation complete.".clone()
+                } else {
+                    a.maker_status = "Finished with errors (see progress).".clone()
+                }
             } else {
                 a.maker_status = "Finished with errors (see progress).".clone()
                 if a.maker_log.len() == 0u64 {
                     a.maker_log.push("Map generation failed.".clone())
                 }
             }
+            changed = true
         }
-        changed = true
     }
 
     let net_changed = network_tick(mut a, mut io)
@@ -2880,7 +4415,26 @@ fn choose_dir(base: str, name: str) -> str needs { std.sys.Fs } {
 
 fn has_defs_dir(dir: str) -> bool needs { std.sys.Fs } {
     let p = std.path.join(dir, "Definitions")
-    try { std.sys.Fs.exists(p)? } catch { err => false }
+    let icons = std.path.join(dir, "Icon")
+    let has_defs: bool = try { std.sys.Fs.exists(p)? } catch { err => false }
+    let has_icons: bool = try { std.sys.Fs.exists(icons)? } catch { err => false }
+    has_defs && has_icons
+}
+
+fn find_exe_dir() -> Option<str> needs { std.sys.Env } {
+    let argv0 = std.os.argv0_bytes()
+    if argv0 is .Some(raw) {
+        let exe_text = raw.into_str_lossy()
+        let parent_opt: Option<str> = try {
+            .Some(std.path.parent(exe_text)?)
+        } catch { err => .None }
+        if parent_opt is .Some(parent) {
+            if parent.len > 0u64 {
+                return .Some(parent)
+            }
+        }
+    }
+    .None
 }
 
 fn find_asset_dir(args: Vec<str>, cwd: str) -> str needs { std.sys.Fs, std.sys.Env } {
@@ -2896,17 +4450,10 @@ fn find_asset_dir(args: Vec<str>, cwd: str) -> str needs { std.sys.Fs, std.sys.E
     candidates.push(cwd.clone())
     candidates.push(std.path.join(cwd, "../libs/Files"))
     candidates.push(std.path.join(cwd, "libs/Files"))
-    let argv0 = std.os.argv0_bytes()
-    if argv0 is .Some(raw) {
-        let exe_text = raw.into_str_lossy()
-        let parent_opt: Option<str> = try {
-            .Some(std.path.parent(exe_text)?)
-        } catch { err => .None }
-        if parent_opt is .Some(parent) {
-            candidates.push(parent.clone())
-            candidates.push(std.path.join(parent, "../libs/Files"))
-            candidates.push(std.path.join(parent, "../../libs/Files"))
-        }
+    if find_exe_dir() is .Some(parent) {
+        candidates.push(parent.clone())
+        candidates.push(std.path.join(parent, "../libs/Files"))
+        candidates.push(std.path.join(parent, "../../libs/Files"))
     }
     let ci: u64 = 0u64
     while ci < candidates.len() {
@@ -2914,6 +4461,22 @@ fn find_asset_dir(args: Vec<str>, cwd: str) -> str needs { std.sys.Fs, std.sys.E
             return candidates[ci].clone()
         }
         ci += 1u64
+    }
+    cwd.clone()
+}
+
+fn find_data_dir(asset_dir: str, cwd: str) -> str needs { std.sys.Env } {
+    // Writable runtime data lives next to the executable (or the working directory).
+    // Only write into the asset directory when it actually is the executable/CWD directory
+    // (standalone layout); never write into a shared source or --assets folder.
+    if find_exe_dir() is .Some(parent) {
+        if asset_dir == parent || asset_dir == cwd {
+            return asset_dir.clone()
+        }
+        return parent
+    }
+    if asset_dir == cwd {
+        return asset_dir.clone()
     }
     cwd.clone()
 }
@@ -2963,22 +4526,24 @@ fn panel_from_name(name: str) -> Panel {
     else if name == "mapmaker" { Panel.MapMaker }
     else if name == "users" { Panel.UserManager }
     else if name == "rooms" { Panel.RoomManager }
+    else if name == "log" || name == "diagnostic" { Panel.Diagnostic }
     else { Panel.None }
 }
 
-fn run_app() -> u8 needs { std.sys.Host, ui.WindowHost } {
+fn run_app() -> u8 needs { std.sys.Host, ui.WindowHost, ui.desktop.Host } {
     let args: Vec<str> = std.os.args()
     let cwd: str = current_cwd()
     let asset_dir: str = find_asset_dir(args.clone(), cwd.clone())
+    let data_dir: str = find_data_dir(asset_dir.clone(), cwd.clone())
     let config_path: str = if find_config_override(args.clone()) is .Some(p) {
         p
     } else {
         std.path.join(cwd.clone(), "config.xml")
     }
-    let a = App { base_dir: asset_dir, config_path: config_path, panel: Panel.None }
+    let a = App { base_dir: asset_dir, data_dir: data_dir, config_path: config_path, panel: Panel.None }
     a.settings = load_config(a.config_path)
     load_maps(mut a)
-    if a.maps.len() > 0u64 {
+    if a.maps_ready() {
         a.facet = a.maps[0u64].index
         a.view.x = a.maps[0u64].width.to_f32() * 0.5
         a.view.y = a.maps[0u64].height.to_f32() * 0.5
@@ -3013,6 +4578,14 @@ fn run_app() -> u8 needs { std.sys.Host, ui.WindowHost } {
         let forced = panel_from_name(panel_name)
         if forced != Panel.None {
             a.panel = forced
+            if forced == Panel.Markers && a.marker_category.len == 0u64 && a.build_sets.len() > 0u64 {
+                a.marker_category = a.build_sets[0u64].name.clone()
+            }
+            if forced == Panel.Labels {
+                a.label_x = "${a.view.mouse_x}"
+                a.label_y = "${a.view.mouse_y}"
+                a.label_map = "${a.facet}"
+            }
             update_view_dims(mut a)
             a.need_upload = true
         }
@@ -3062,9 +4635,54 @@ fn run_app() -> u8 needs { std.sys.Host, ui.WindowHost } {
 }
 
 pub fn main() -> u8 needs { std.sys.Host } {
-    provide { ui.WindowHost } {
+    provide { ui.WindowHost, ui.desktop.DesktopSys, ui.desktop.Host.Live } {
         run_app()
     }
+}
+
+test "parse_args_line keeps quoted arguments together" {
+    let args = parse_args_line("setroom bob \"My Room\" \"two words\"")
+    assert args.len() == 4u64
+    assert args[0u64] == "setroom"
+    assert args[1u64] == "bob"
+    assert args[2u64] == "My Room"
+    assert args[3u64] == "two words"
+}
+
+test "connection share text round-trips and validates port" {
+    let a = App {}
+    a.settings.room = "My Room".clone()
+    a.settings.ip = "example.org".clone()
+    a.settings.port = "8887".clone()
+    let text = connection_share_text(a)
+    let b = App {}
+    assert apply_connection_share(mut b, text)
+    assert b.settings.room == "My Room" && b.settings.ip == "example.org" && b.settings.port == "8887"
+    assert apply_connection_share(mut b, "channel=Side;host=localhost;port=9000")
+    assert b.settings.room == "Side" && b.settings.ip == "localhost" && b.settings.port == "9000"
+    assert !apply_connection_share(mut b, "room=x;ip=host;port=70000")
+    assert !apply_connection_share(mut b, "garbage")
+}
+
+test "server command access levels match the server" {
+    assert server_command_required("adduser") == 1i32
+    assert server_command_required("settings") == 2i32
+    assert server_command_required("changepassword") == 0i32
+    assert server_command_required("unknown-command") == -1i32
+}
+
+test "typed server command argument specs initialize defaults" {
+    let specs = server_cmd_args("adduser")
+    assert specs.len() == 4u64
+    assert specs[0u64].kind == 0u8 && specs[1u64].kind == 1u8 && specs[3u64].kind == 2u8
+    assert server_cmd_args("adduser")[3u64].options.len() == 3u64
+    assert server_cmd_args("statistics").len() == 0u64
+    let a = App {}
+    a.admin_keyword = "adduser".clone()
+    sync_admin_args(mut a)
+    assert a.admin_arg_values.len() == 4u64
+    assert a.admin_arg_values[3u64] == "0"
+    assert a.admin_arg_values[0u64] == ""
 }
 
 test "password masking reconciles typing, deletion and edits" {

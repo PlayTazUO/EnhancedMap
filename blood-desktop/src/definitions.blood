@@ -307,18 +307,33 @@ fn path_join(base: str, child: str) -> str {
     std.path.join(base, child)
 }
 
+fn definition_read_path(a: App, name: str) -> str needs { std.sys.Fs } {
+    let data_path = path_join(path_join(a.data_dir, "Definitions"), name)
+    let data_exists: bool = try { std.sys.Fs.exists(data_path)? } catch { err => false }
+    if data_exists {
+        return data_path
+    }
+    path_join(path_join(a.base_dir, "Definitions"), name)
+}
+
 pub fn load_definitions(mut a: App) needs { std.sys.Fs } {
     a.build_sets.clear()
     a.houses.clear()
     a.guardlines.clear()
 
-    let defs_dir: str = path_join(a.base_dir, "Definitions")
-    let icons_dir: str = path_join(a.base_dir, "Icon")
-    let has_defs: bool = try { std.sys.Fs.exists(defs_dir)? } catch { err => false }
-    if !has_defs {
-        a.add_log("Definitions folder not found at ${defs_dir}", 0xFFE080u32)
+    let asset_defs: str = path_join(a.base_dir, "Definitions")
+    let data_defs: str = path_join(a.data_dir, "Definitions")
+    let has_asset_defs: bool = try { std.sys.Fs.exists(asset_defs)? } catch { err => false }
+    let has_data_defs: bool = try { std.sys.Fs.exists(data_defs)? } catch { err => false }
+    if !has_asset_defs && !has_data_defs {
+        a.add_log("Definitions folder not found at ${asset_defs}", 0xFFE080u32)
         return
     }
+    a.defs_loaded = true
+    let defs_dir: str = if has_asset_defs { asset_defs } else { data_defs }
+    let data_icons: str = path_join(a.data_dir, "Icon")
+    let has_data_icons: bool = try { std.sys.Fs.exists(data_icons)? } catch { err => false }
+    let icons_dir: str = if has_data_icons { data_icons } else { path_join(a.base_dir, "Icon") }
 
     let def_entries: Vec<std.sys.DirEntry> = try { std.sys.Fs.list(defs_dir)? } catch { err => [] }
     let icon_entries: Vec<std.sys.DirEntry> = try { std.sys.Fs.list(icons_dir)? } catch { err => [] }
@@ -352,7 +367,7 @@ pub fn load_definitions(mut a: App) needs { std.sys.Fs } {
                     set.icon_rgba = move decoded
                 }
             }
-            if read_lines(path_join(defs_dir, name)) is .Some(lines) {
+            if read_lines(definition_read_path(a, name)) is .Some(lines) {
                 for line in lines {
                     apply_definition_line(mut set, line)
                 }
@@ -381,14 +396,14 @@ pub fn load_definitions(mut a: App) needs { std.sys.Fs } {
         }
     }
 
-    if read_lines(path_join(defs_dir, "HOUSES.txt")) is .Some(hlines) {
+    if read_lines(definition_read_path(a, "HOUSES.txt")) is .Some(hlines) {
         for line in hlines {
             if parse_house_line(line) is .Some(h) {
                 a.houses.push(h)
             }
         }
     }
-    if read_lines(path_join(defs_dir, "GUARDLINES.txt")) is .Some(glines) {
+    if read_lines(definition_read_path(a, "GUARDLINES.txt")) is .Some(glines) {
         for line in glines {
             if parse_guardline_line(line) is .Some(g) {
                 a.guardlines.push(g)
@@ -396,16 +411,43 @@ pub fn load_definitions(mut a: App) needs { std.sys.Fs } {
         }
     }
 
-    // UOAM `.map` files.
+    // UOAM `.map` files (from the asset definitions folder, plus any only present in the
+    // writable data definitions folder).
     for de in def_entries {
         let name: str = de.name
         if !ends_with_map(name) {
             continue
         }
-        if read_lines(path_join(defs_dir, name)) is .Some(lines) {
+        if read_lines(definition_read_path(a, name)) is .Some(lines) {
             for line in lines {
                 if parse_uoam_line(line) is .Some(u) {
                     apply_uoam_entry(mut a, u)
+                }
+            }
+        }
+    }
+    if has_data_defs && data_defs != defs_dir {
+        let data_entries: Vec<std.sys.DirEntry> = try { std.sys.Fs.list(data_defs)? } catch { err => [] }
+        for de in data_entries {
+            let name: str = de.name
+            if !ends_with_map(name) {
+                continue
+            }
+            let already_loaded = false
+            for asset_de in def_entries {
+                if asset_de.name == name {
+                    already_loaded = true
+                    break
+                }
+            }
+            if already_loaded {
+                continue
+            }
+            if read_lines(path_join(data_defs, name)) is .Some(lines) {
+                for line in lines {
+                    if parse_uoam_line(line) is .Some(u) {
+                        apply_uoam_entry(mut a, u)
+                    }
                 }
             }
         }
@@ -460,7 +502,10 @@ fn apply_uoam_entry(mut a: App, u: UoamLine) {
 
 /// Writes definitions, houses and UOAM entries back to disk like `FilesManager.Save`.
 pub fn save_definitions(a: App) needs { std.sys.Fs } {
-    let defs_dir: str = path_join(a.base_dir, "Definitions")
+    if !a.defs_loaded {
+        return
+    }
+    let defs_dir: str = path_join(a.data_dir, "Definitions")
     let exists: bool = try { std.sys.Fs.exists(defs_dir)? } catch { err => false }
     if !exists {
         try { std.sys.Fs.make_dir_all(defs_dir)? } catch { err => return }

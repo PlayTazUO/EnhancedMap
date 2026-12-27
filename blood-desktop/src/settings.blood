@@ -89,7 +89,7 @@ pub fn config_from_xml(doc: str) -> Settings {
     s.openchatatstart = xml_bool_attr(doc, "application", "openchatatstart", false)
     s.showfps = xml_bool_attr(doc, "application", "showfps", false)
     let fps = xml_u64(xml_string_attr(doc, "application", "fps", "30"))
-    s.fps = if fps < 1u64 { 30u32 } else if fps > 240u64 { 240u32 } else { fps.to_u32() }
+    s.fps = if fps < 1u64 { 30u32 } else if fps > 120u64 { 120u32 } else { fps.to_u32() }
     s.autoscroll = xml_bool_attr(doc, "diagnostic", "autoscroll", true)
     s
 }

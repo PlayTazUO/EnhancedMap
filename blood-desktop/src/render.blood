@@ -340,7 +340,7 @@ fn render_houses(a: App, mut out: Vec<u8>, w: u32, h: u32) {
         let hovered: bool = a.view.inside
             && mw_x >= wx0 && mw_x <= wx1
             && mw_y >= wy0 && mw_y <= wy1
-        fill_quad(mut out, w, h, ax, ay, bx, by, cx, cy, dx, dy, 128u8, 128u8, 128u8, 128u8)
+        fill_quad(mut out, w, h, ax, ay, bx, by, cx, cy, dx, dy, 128u8, 128u8, 128u8, 255u8)
         if hovered {
             outline_quad(mut out, w, h, ax, ay, bx, by, cx, cy, dx, dy, 255u8, 255u8, 0u8)
         } else {
@@ -521,9 +521,15 @@ fn render_users(a: App, mut out: Vec<u8>, w: u32, h: u32, now_ms: u64) {
         let g: u8 = 169u8
         let b: u8 = 169u8
         if same_map {
-            r = 255u8
-            g = 0u8
-            b = 0u8
+            if u.color == 0u32 {
+                r = 255u8
+                g = 0u8
+                b = 0u8
+            } else {
+                r = ((u.color >> 16u32) & 255u32).to_u8()
+                g = ((u.color >> 8u32) & 255u32).to_u8()
+                b = (u.color & 255u32).to_u8()
+            }
         }
         let hp_r: u8 = 169u8
         let hp_g: u8 = 169u8
@@ -631,11 +637,15 @@ pub fn hover_text(a: App, now_ms: u64) -> str {
         if u.map != a.facet && a.settings.dontrenderusersindifferentfacets {
             continue
         }
+        if now_ms > u.last_seen_ms + 60000u64 && !u.name.is_empty() {
+            continue
+        }
         let half: f32 = if z > 0.0 { 1.0 / z } else { 1.0 }
         if mx >= u.x.to_f32() - half && mx <= u.x.to_f32() + half
             && my >= u.y.to_f32() - half && my <= u.y.to_f32() + half {
             let status: str = if u.dead { "Dead" } else if u.paralyzed { "Paralyzed" } else if u.yellow_hits { "YellowHits" } else if u.poisoned { "Poisoned" } else { "N/A" }
-            return "${u.name}: (${u.x}, ${u.y}) Map: ${u.map} Status: ${status}"
+            let show_name: str = if a.settings.abbreviatenames && u.name.len > 3u64 { truncate_utf8(u.name, 3u64) } else { u.name.clone() }
+            return "${show_name}: (${u.x}, ${u.y}) Map: ${u.map} Status: ${status}"
         }
     }
     // Deaths.
@@ -647,8 +657,12 @@ pub fn hover_text(a: App, now_ms: u64) -> str {
         if mx >= d.x.to_f32() - half && mx <= d.x.to_f32() + half
             && my >= d.y.to_f32() - half && my <= d.y.to_f32() + half {
             let remain_s: u64 = if d.expires_ms > now_ms { (d.expires_ms - now_ms) / 1000u64 } else { 0u64 }
-            let mm: u64 = remain_s / 60u64
+            let hh: u64 = remain_s / 3600u64
+            let mm: u64 = (remain_s % 3600u64) / 60u64
             let ss: u64 = remain_s % 60u64
+            if hh > 0u64 {
+                return "${d.name}'s tombstone - Remain: ${hh}:${mm}:${ss}"
+            }
             return "${d.name}'s tombstone - Remain: ${mm}:${ss}"
         }
     }
@@ -661,13 +675,16 @@ pub fn hover_text(a: App, now_ms: u64) -> str {
         if mx >= pin.x.to_f32() - half && mx <= pin.x.to_f32() + half
             && my >= pin.y.to_f32() - half && my <= pin.y.to_f32() + half {
             if pin.description.len > 0u64 {
-                if pin.shared {
+                if pin.shared && pin.owner.len > 0u64 {
                     return "${pin.owner}: ${pin.description}"
                 }
                 return pin.description.clone()
             }
             if pin.shared {
-                return "${pin.owner}'s shared label (${pin.x}, ${pin.y})"
+                if pin.owner.len > 0u64 {
+                    return "${pin.owner}'s shared label (${pin.x}, ${pin.y})"
+                }
+                return "Shared label (${pin.x}, ${pin.y})"
             }
             return "Pin (${pin.x}, ${pin.y})"
         }
