@@ -2968,6 +2968,9 @@ fn do_action(mut a: App, id: u8) {
         let sx: i32 = a.view.mouse_x
         let sy: i32 = a.view.mouse_y
         a.signals.push(SignalEntry { x: sx, y: sy, map: a.facet, started_ms: a.tick_ms, alert: true })
+        if a.settings.alertsounds {
+            a.pending_sounds.push(SOUND_SIGNAL)
+        }
         if a.net.status == 2u8 && a.net.can_send {
             let p = pkt_alert(sx, sy)
             a.enqueue(p)
@@ -3762,6 +3765,7 @@ pub struct IoState {
     frame_w: u32 = 0u32
     frame_h: u32 = 0u32
     last_render_ms: u64 = 0u64
+    sound_children: Vec<std.sys.IoChild> = []
 }
 
 fn schedule_reconnect(mut a: App, now: u64) {
@@ -3786,6 +3790,14 @@ fn close_socket(mut io: IoState) needs { std.sys.Net } {
     io.rx.clear()
     io.tx.clear()
     io.tx_off = 0u64
+}
+
+fn finish_io(move io: IoState) needs { std.sys.Net, std.sys.Process } {
+    close_socket(mut io)
+    let children = move io.sound_children
+    for child in move children {
+        child.abort()
+    }
 }
 
 fn disconnect_net(mut a: App, mut io: IoState, auto_reconnect: bool) needs { std.sys.Net, std.sys.Clock } {
@@ -4367,6 +4379,19 @@ fn process_effects(mut r: ui.app.Runner<Win, Msg>, mut a: App, mut io: IoState) 
         }
     }
 
+    if a.pending_sounds.len() > 0u64 {
+        let sounds = a.pending_sounds.clone()
+        a.pending_sounds.clear()
+        for kind in sounds {
+            if spawn_sound(a, kind) is .Some(child) {
+                io.sound_children.push(move child)
+            }
+        }
+    }
+    if io.sound_children.len() > 0u64 {
+        reap_sound_children(mut io.sound_children)
+    }
+
     let net_changed = network_tick(mut a, mut io)
     if net_changed {
         changed = true
@@ -4562,7 +4587,8 @@ fn run_app() -> u8 needs { std.sys.Host, ui.WindowHost, ui.desktop.Host } {
         tx: std.bytes.Bytes.new(),
         frame: Vec.new(),
         rx: Vec.new(),
-        last_render_ms: 0u64
+        last_render_ms: 0u64,
+        sound_children: []
     }
     let r = ui.app.Runner.open<Win, Msg>()
     defer r.close()
@@ -4630,7 +4656,7 @@ fn run_app() -> u8 needs { std.sys.Host, ui.WindowHost, ui.desktop.Host } {
     a.tick_ms = now_ms()
     let _ = save_config(a.config_path, a.settings)
     save_definitions(a)
-    close_socket(mut io)
+    finish_io(move io)
     0u8
 }
 

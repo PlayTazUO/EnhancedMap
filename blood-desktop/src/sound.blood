@@ -1,0 +1,171 @@
+/// Cross-platform sound playback for panic/alert notifications.
+///
+/// Uses the same WAV assets as the .NET client (`Resources/unsure.wav`, `light.wav`,
+/// `stairs.wav`). Files are looked up in a `Sounds/` or `Resources/` folder next to the
+/// executable, in the working directory / data directory, and in the repo `Resources/` folder
+/// when running from a checkout. Playback is delegated to the platform's native player
+/// (`afplay` on macOS, `paplay`/`pw-play`/`aplay`/`ffplay` on Linux, PowerShell SoundPlayer on
+/// Windows) as a detached background process so the UI loop never blocks.
+namespace em
+
+pub const SOUND_PANIC: u8 = 1u8
+pub const SOUND_CHAT: u8 = 2u8
+pub const SOUND_SIGNAL: u8 = 3u8
+
+pub fn sound_file_name(kind: u8) -> str {
+    if kind == SOUND_PANIC {
+        "unsure.wav".clone()
+    } else if kind == SOUND_CHAT {
+        "stairs.wav".clone()
+    } else if kind == SOUND_SIGNAL {
+        "light.wav".clone()
+    } else {
+        "".clone()
+    }
+}
+
+fn sound_file_exists(path: str) -> bool needs { std.sys.Fs } {
+    try { std.sys.Fs.exists(path)? } catch { err => false }
+}
+
+fn find_in_dirs(base: str, file: str) -> Option<str> needs { std.sys.Fs } {
+    let sounds = std.path.join(std.path.join(base, "Sounds"), file)
+    if sound_file_exists(sounds) {
+        return .Some(sounds)
+    }
+    let resources = std.path.join(std.path.join(base, "Resources"), file)
+    if sound_file_exists(resources) {
+        return .Some(resources)
+    }
+    .None
+}
+
+pub fn find_sound_file(a: App, file: str) -> Option<str> needs { std.sys.Fs, std.sys.Env } {
+    if file.len == 0u64 {
+        return .None
+    }
+    let cwd: str = current_cwd()
+    if find_in_dirs(a.data_dir.clone(), file) is .Some(p) {
+        return .Some(p)
+    }
+    if find_in_dirs(a.base_dir.clone(), file) is .Some(p) {
+        return .Some(p)
+    }
+    if find_in_dirs(cwd.clone(), file) is .Some(p) {
+        return .Some(p)
+    }
+    if find_exe_dir() is .Some(exe_dir) {
+        if find_in_dirs(exe_dir.clone(), file) is .Some(p) {
+            return .Some(p)
+        }
+        if sound_file_exists(std.path.join(std.path.join(exe_dir, "../Resources"), file)) {
+            return .Some(std.path.join(std.path.join(exe_dir, "../Resources"), file))
+        }
+    }
+    if sound_file_exists(std.path.join(std.path.join(cwd.clone(), "../Resources"), file)) {
+        return .Some(std.path.join(std.path.join(cwd, "../Resources"), file))
+    }
+    // Dev checkout fallback: assets live at libs/Files, sounds at repo Resources/.
+    if sound_file_exists(std.path.join(std.path.join(a.base_dir.clone(), "../../Resources"), file)) {
+        return .Some(std.path.join(std.path.join(a.base_dir, "../../Resources"), file))
+    }
+    .None
+}
+
+fn sound_command(path: str) -> Option<std.sys.Command> needs { std.sys.Env, std.sys.Fs } {
+    if std.os.macos() {
+        let cmd = std.sys.command("afplay".clone())
+        std.sys.arg(mut cmd, path.clone())
+        return .Some(cmd)
+    }
+    if std.os.windows() {
+        let escaped = std.text.replace(path, "'", "''")
+        let script = "$$p=New-Object System.Media.SoundPlayer '${escaped}'; $$p.PlaySync()"
+        let cmd = std.sys.command("powershell".clone())
+        std.sys.arg(mut cmd, "-NoProfile".clone())
+        std.sys.arg(mut cmd, "-NonInteractive".clone())
+        std.sys.arg(mut cmd, "-WindowStyle".clone())
+        std.sys.arg(mut cmd, "Hidden".clone())
+        std.sys.arg(mut cmd, "-Command".clone())
+        std.sys.arg(mut cmd, script)
+        return .Some(cmd)
+    }
+    if std.sys.which("paplay".clone(), std.sys.WhichMode.BinaryOnly) is .Some(_) {
+        let cmd = std.sys.command("paplay".clone())
+        std.sys.arg(mut cmd, path.clone())
+        return .Some(cmd)
+    }
+    if std.sys.which("pw-play".clone(), std.sys.WhichMode.BinaryOnly) is .Some(_) {
+        let cmd = std.sys.command("pw-play".clone())
+        std.sys.arg(mut cmd, path.clone())
+        return .Some(cmd)
+    }
+    if std.sys.which("aplay".clone(), std.sys.WhichMode.BinaryOnly) is .Some(_) {
+        let cmd = std.sys.command("aplay".clone())
+        std.sys.arg(mut cmd, "-q".clone())
+        std.sys.arg(mut cmd, path.clone())
+        return .Some(cmd)
+    }
+    if std.sys.which("ffplay".clone(), std.sys.WhichMode.BinaryOnly) is .Some(_) {
+        let cmd = std.sys.command("ffplay".clone())
+        std.sys.arg(mut cmd, "-nodisp".clone())
+        std.sys.arg(mut cmd, "-autoexit".clone())
+        std.sys.arg(mut cmd, "-loglevel".clone())
+        std.sys.arg(mut cmd, "quiet".clone())
+        std.sys.arg(mut cmd, path.clone())
+        return .Some(cmd)
+    }
+    .None
+}
+
+pub fn spawn_sound(a: App, kind: u8) -> Option<std.sys.IoChild> needs { std.sys.Process, std.sys.Fs, std.sys.Env } {
+    let file = sound_file_name(kind)
+    if file.len == 0u64 {
+        return .None
+    }
+    let path_opt = find_sound_file(a, file)
+    if path_opt is .None {
+        return .None
+    }
+    let path = path_opt.unwrap_or("".clone())
+    let cmd_opt = sound_command(path)
+    if cmd_opt is .None {
+        return .None
+    }
+    let cmd = cmd_opt.unwrap_or(std.sys.command("true".clone()))
+    let opts = std.sys.SpawnOptions {
+        stdin: std.sys.StdinMode.Null
+        stdout: std.sys.Stream.Null
+        stderr: std.sys.Stream.Null
+        own_group: false
+        reset_sigpipe: false
+        detached: true
+    }
+    let child: Option<std.sys.IoChild> = try { .Some(std.sys.spawn_io(cmd, opts)?) } catch { err => .None }
+    child
+}
+
+pub fn close_sound_child(move child: std.sys.IoChild) needs { std.sys.Process } {
+    try { let _ = child.close_exit()? } catch { err => () }
+}
+
+pub fn reap_sound_children(mut children: Vec<std.sys.IoChild>) needs { std.sys.Process } {
+    let i: u64 = 0u64
+    while i < children.len() {
+        let done: bool = try { children[i].try_wait()? is .Some(_) } catch { err => true }
+        if done {
+            if children.try_remove(i) is .Some(child) {
+                close_sound_child(move child)
+            }
+        } else {
+            i += 1u64
+        }
+    }
+}
+
+test "sound file mapping matches the legacy .NET resources" {
+    assert sound_file_name(SOUND_PANIC) == "unsure.wav"
+    assert sound_file_name(SOUND_CHAT) == "stairs.wav"
+    assert sound_file_name(SOUND_SIGNAL) == "light.wav"
+    assert sound_file_name(0u8) == ""
+}

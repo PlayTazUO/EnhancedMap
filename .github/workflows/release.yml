@@ -160,9 +160,10 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          mkdir -p publish/blood/Definitions publish/blood/Icon
+          mkdir -p publish/blood/Definitions publish/blood/Icon publish/blood/Sounds
           cp -R libs/Files/Definitions/. publish/blood/Definitions/
           cp -R libs/Files/Icon/. publish/blood/Icon/
+          cp Resources/*.wav publish/blood/Sounds/
 
       - name: Bundle Linux Blood renderer library
         if: runner.os == 'Linux'

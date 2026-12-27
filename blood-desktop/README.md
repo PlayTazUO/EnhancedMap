@@ -44,6 +44,7 @@ definitions) always goes next to the executable, never into the source `libs/Fil
 For a standalone distribution, copy:
 
 - `libs/Files/Definitions` and `libs/Files/Icon` (definition text files and marker icon PNGs)
+- `Resources/*.wav` in a `Sounds/` folder next to the executable (panic/alert notification sounds)
 - `maps.xml` and `Maps/2DmapN.png` / `Maps/mapN.png` (from the .NET client's build output, or
   generated with the **Map Maker** panel from a Ultima Online installation folder containing
   `radarcol.mul`, `mapN.mul`/`mapNLegacyMUL.uop`, `staidxN.mul` and `staticsN.mul`)
@@ -98,7 +99,8 @@ at startup (`chat`, `players`, `settings`, `markers`, `search`, `coords`, `label
 - UO map generation supports `.mul` and `LegacyMUL.uop` terrain with `staidx`/`statics`; DDS-only
   maps are not supported (same as the .NET client). Generation runs in the outer loop per map, and
   while one map is being rasterized that single map pass still blocks the UI.
-- Sound playback settings are preserved in `config.xml`; both clients currently use a no-audio
-  stub (the .NET `SoundsManager` does not play audio either).
+- Panic/alert sounds play through the platform's native audio player (`afplay` on macOS,
+  `paplay`/`pw-play`/`aplay`/`ffplay` on Linux, PowerShell SoundPlayer on Windows) using the same
+  WAV files as the .NET client, controlled by the Panic sounds / Alert sounds settings.
 - The chat input is a single-line field; Shift+Enter adds a newline to the outgoing message text
   but the edit field itself does not render multi-line wrapping.

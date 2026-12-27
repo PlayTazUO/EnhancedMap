@@ -463,7 +463,9 @@ fn handle_user_data(mut a: App, payload: [u8]) {
             a.sys_msg("[Panic][${username}] Needs help to: (${ux}, ${uy}) - Map: ${umap}")
         }
     } else if !was_panic && panic {
-        let _ = tracked
+        if tracked && a.settings.panicsounds {
+            a.pending_sounds.push(SOUND_PANIC)
+        }
         a.sys_msg("[Panic][${username}] Starts to panic!")
         a.users[ix].panic_last_ms = a.tick_ms + 5_000u64
     } else if was_panic && !panic {
@@ -502,6 +504,9 @@ fn handle_alert(mut a: App, payload: [u8]) {
         started_ms: a.tick_ms,
         alert: tracked
     })
+    if tracked && a.settings.alertsounds {
+        a.pending_sounds.push(SOUND_SIGNAL)
+    }
     a.sys_msg("[Alert][${username}] sends an alert!")
 }
 

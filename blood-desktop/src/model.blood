@@ -382,6 +382,7 @@ pub struct App {
     // packets queued by UI callbacks, flushed by the outer loop
     outgoing: Vec<Vec<u8>> = []
     pending_chat: Vec<str> = []
+    pending_sounds: Vec<u8> = []
     admin_responses: Vec<str> = []
 
     // UI host state mirror (updated by resize/messages and the outer loop)
