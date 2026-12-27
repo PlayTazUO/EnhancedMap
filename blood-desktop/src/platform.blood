@@ -1,0 +1,114 @@
+/// Platform-native folder picker and URL opener implemented with standard system tools
+/// (no native FFI package, so the client builds cleanly on Windows/MSVC x86).
+namespace em
+
+pub enum FolderPick {
+    Picked { path: str }
+    Cancelled
+    Unavailable
+}
+
+fn strip_trailing_slash(path: str) -> str {
+    let out = std.text.trim(path).clone()
+    while out.len > 1u64 && out.byte(out.len - 1u64) == '/' {
+        out = out[0u64..out.len - 1u64].clone()
+    }
+    while out.len > 1u64 && out.byte(out.len - 1u64) == '\\' {
+        out = out[0u64..out.len - 1u64].clone()
+    }
+    out
+}
+
+fn run_capture(cmd: std.sys.Command) -> Option<str> needs { std.sys.Process } {
+    let result: Option<str> = try {
+        let out = std.sys.Process.run(cmd)?
+        .Some(out.stdout.trim().clone())
+    } catch { err => .None }
+    result
+}
+
+pub fn choose_folder_dialog() -> FolderPick needs { std.sys.Process, std.sys.Env, std.sys.Fs } {
+    if std.os.macos() {
+        let script = "POSIX path of (choose folder with prompt \"Select the Ultima Online directory\")"
+        let cmd = std.sys.command("osascript".clone())
+        std.sys.arg(mut cmd, "-e".clone())
+        std.sys.arg(mut cmd, script)
+        if run_capture(cmd) is .Some(out) {
+            let path = strip_trailing_slash(out)
+            if path.len > 0u64 {
+                return .Picked { path }
+            }
+        }
+        return .Cancelled
+    }
+    if std.os.windows() {
+        let script = "Add-Type -AssemblyName System.Windows.Forms; $$d=New-Object System.Windows.Forms.FolderBrowserDialog; $$d.Description='Select the Ultima Online directory'; if ($$d.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) { Write-Output $$d.SelectedPath }"
+        let cmd = std.sys.command("powershell".clone())
+        std.sys.arg(mut cmd, "-NoProfile".clone())
+        std.sys.arg(mut cmd, "-STA".clone())
+        std.sys.arg(mut cmd, "-Command".clone())
+        std.sys.arg(mut cmd, script)
+        if run_capture(cmd) is .Some(out) {
+            let path = strip_trailing_slash(out)
+            if path.len > 0u64 {
+                return .Picked { path }
+            }
+        }
+        return .Cancelled
+    }
+    if std.sys.which("zenity".clone(), std.sys.WhichMode.BinaryOnly) is .Some(_) {
+        let cmd = std.sys.command("zenity".clone())
+        std.sys.arg(mut cmd, "--file-selection".clone())
+        std.sys.arg(mut cmd, "--directory".clone())
+        std.sys.arg(mut cmd, "--title=Select the Ultima Online directory".clone())
+        if run_capture(cmd) is .Some(out) {
+            let path = strip_trailing_slash(out)
+            if path.len > 0u64 {
+                return .Picked { path }
+            }
+        }
+        return .Cancelled
+    }
+    if std.sys.which("kdialog".clone(), std.sys.WhichMode.BinaryOnly) is .Some(_) {
+        let cmd = std.sys.command("kdialog".clone())
+        std.sys.arg(mut cmd, "--getexistingdirectory".clone())
+        std.sys.arg(mut cmd, "--title".clone())
+        std.sys.arg(mut cmd, "Select the Ultima Online directory".clone())
+        if run_capture(cmd) is .Some(out) {
+            let path = strip_trailing_slash(out)
+            if path.len > 0u64 {
+                return .Picked { path }
+            }
+        }
+        return .Cancelled
+    }
+    .Unavailable
+}
+
+pub fn open_external_url(url: str) needs { std.sys.Process } {
+    if std.os.macos() {
+        let cmd = std.sys.command("open".clone())
+        std.sys.arg(mut cmd, url.clone())
+        try { let _ = std.sys.Process.run(cmd)? } catch { err => () }
+        return
+    }
+    if std.os.windows() {
+        let script = "Start-Process '${url}'"
+        let cmd = std.sys.command("powershell".clone())
+        std.sys.arg(mut cmd, "-NoProfile".clone())
+        std.sys.arg(mut cmd, "-NonInteractive".clone())
+        std.sys.arg(mut cmd, "-Command".clone())
+        std.sys.arg(mut cmd, script)
+        try { let _ = std.sys.Process.run(cmd)? } catch { err => () }
+        return
+    }
+    let cmd = std.sys.command("xdg-open".clone())
+    std.sys.arg(mut cmd, url.clone())
+    try { let _ = std.sys.Process.run(cmd)? } catch { err => () }
+}
+
+test "strip trailing slash handles posix and windows separators" {
+    assert strip_trailing_slash("/home/user/uo/") == "/home/user/uo"
+    assert strip_trailing_slash("C:\\Games\\UO\\") == "C:\\Games\\UO"
+    assert strip_trailing_slash("/") == "/"
+}

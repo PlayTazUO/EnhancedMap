@@ -4118,7 +4118,7 @@ fn network_tick(mut a: App, mut io: IoState) -> bool needs { std.sys.Net, std.sy
     changed
 }
 
-fn process_effects(mut r: ui.app.Runner<Win, Msg>, mut a: App, mut io: IoState) -> bool needs { ui.WindowHost, ui.desktop.Host, std.sys.Host } {
+fn process_effects(mut r: ui.app.Runner<Win, Msg>, mut a: App, mut io: IoState) -> bool needs { ui.WindowHost, std.sys.Host } {
     let changed = false
     let now: u64 = now_ms()
     a.tick_ms = now
@@ -4213,9 +4213,7 @@ fn process_effects(mut r: ui.app.Runner<Win, Msg>, mut a: App, mut io: IoState) 
     }
     if a.need_open_discord {
         a.need_open_discord = false
-        let _ = try {
-            ui.desktop.open_url("https://discord.gg/QvqzkB95G4")?
-        } catch { err => () }
+        open_external_url("https://discord.gg/QvqzkB95G4")
     }
     if a.need_config_save {
         a.need_config_save = false
@@ -4240,37 +4238,14 @@ fn process_effects(mut r: ui.app.Runner<Win, Msg>, mut a: App, mut io: IoState) 
     }
     if a.need_maker_browse {
         a.need_maker_browse = false
-        let current = std.text.trim(a.maker_folder)
-        let start: Option<str> = if current.len > 0u64 {
-            let ok: bool = try { std.sys.Fs.exists(current)? } catch { err => false }
-            if ok { .Some(current.clone()) } else { .None }
-        } else {
-            .None
-        }
-        let picked: Option<Vec<str>> = try {
-            ui.desktop.open_files(ui.desktop.OpenFileOptions {
-                title: .Some("Select the Ultima Online directory"),
-                prompt: .Some("Select folder"),
-                directory: start,
-                can_choose_files: false,
-                can_choose_directories: true,
-                allows_multiple: false,
-                allowed_extensions: []
-            })?
-        } catch {
-            err => {
-                if err is ui.desktop.Error.Unsupported {
-                    a.maker_status = "Folder picker is not available on this platform; type the path instead.".clone()
-                } else {
-                    a.maker_status = "Unable to open the folder picker.".clone()
-                }
-                .None
-            }
-        }
-        if picked is .Some(paths) {
-            if paths.len() > 0u64 {
-                a.maker_folder = paths[0u64].clone()
+        match choose_folder_dialog() {
+            .Picked { path } => {
+                a.maker_folder = path
                 a.need_maker_scan = true
+            }
+            .Cancelled => ()
+            .Unavailable => {
+                a.maker_status = "Folder picker is not available on this platform; type the path instead.".clone()
             }
         }
         changed = true
@@ -4555,7 +4530,7 @@ fn panel_from_name(name: str) -> Panel {
     else { Panel.None }
 }
 
-fn run_app() -> u8 needs { std.sys.Host, ui.WindowHost, ui.desktop.Host } {
+fn run_app() -> u8 needs { std.sys.Host, ui.WindowHost } {
     let args: Vec<str> = std.os.args()
     let cwd: str = current_cwd()
     let asset_dir: str = find_asset_dir(args.clone(), cwd.clone())
@@ -4661,7 +4636,7 @@ fn run_app() -> u8 needs { std.sys.Host, ui.WindowHost, ui.desktop.Host } {
 }
 
 pub fn main() -> u8 needs { std.sys.Host } {
-    provide { ui.WindowHost, ui.desktop.DesktopSys, ui.desktop.Host.Live } {
+    provide { ui.WindowHost } {
         run_app()
     }
 }

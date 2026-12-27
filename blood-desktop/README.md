@@ -10,7 +10,7 @@ Built and verified against Blood **v0.0.25** (`blood check`, `blood test`, `bloo
 
 | File | Purpose |
 | --- | --- |
-| `package.blood` / `package.lock` | Blood package manifest (`entry: "em.main"`) and locked `ui`, `image`, `ui.app` and `ui.desktop` deps |
+| `package.blood` / `package.lock` | Blood package manifest (`entry: "em.main"`) and locked `ui`, `image`, `ui.app` deps |
 | `src/main.blood` | Main window UI, panels, input handling, network/file outer loop, startup |
 | `src/model.blood` | Owned application state (`App`, users/maps/markers/chat/view/network state) and shared helpers |
 | `src/settings.blood` | `config.xml` load/save compatible with the .NET client (sections, attributes, `True`/`False`, UTF-8 BOM) |
