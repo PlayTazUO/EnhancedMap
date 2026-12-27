@@ -137,7 +137,7 @@ jobs:
           set -euo pipefail
           mkdir -p ../publish/blood
           blood --version
-          blood --frozen pkg fetch
+          blood pkg fetch
           blood build em.main -o ../publish/blood/EnhancedMap-Blood
           test -x ../publish/blood/EnhancedMap-Blood
 
@@ -150,7 +150,7 @@ jobs:
           New-Item -ItemType Directory -Force ../publish/blood | Out-Null
           & blood --version
           if ($LASTEXITCODE -ne 0) { throw "blood --version failed" }
-          & blood --frozen pkg fetch
+          & blood pkg fetch
           if ($LASTEXITCODE -ne 0) { throw "blood pkg fetch failed" }
           & blood build em.main -o ../publish/blood/EnhancedMap-Blood.exe
           if ($LASTEXITCODE -ne 0) { throw "blood build failed" }
