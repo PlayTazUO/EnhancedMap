@@ -34,15 +34,19 @@ installed.
 
 | Asset | Platform |
 | --- | --- |
-| `EnhancedMap-Desktop-win-x64.zip` | Desktop — Windows (x64) |
-| `EnhancedMap-Desktop-linux-x64.zip` | Desktop — Linux (x64) |
-| `EnhancedMap-Desktop-osx-arm64.zip` | Desktop — macOS (Apple Silicon) |
+| `EnhancedMap-Desktop-win-x64.zip` | .NET desktop client — Windows (x64) |
+| `EnhancedMap-Desktop-linux-x64.zip` | .NET desktop client — Linux (x64) |
+| `EnhancedMap-Desktop-osx-arm64.zip` | .NET desktop client — macOS (Apple Silicon) |
+| `EnhancedMap-Blood-win-x64.zip` | Blood desktop client — Windows (x64) |
+| `EnhancedMap-Blood-linux-x64.zip` | Blood desktop client — Linux (x64) |
+| `EnhancedMap-Blood-osx-arm64.zip` | Blood desktop client — macOS (Apple Silicon) |
 | `EnhancedMapServer-win-x64.zip` | Server — Windows (x64) |
 | `EnhancedMapServer-linux-x64.zip` | Server — Linux (x64) |
 | `EnhancedMapServer-osx-arm64.zip` | Server — macOS (Apple Silicon) |
 
-The desktop executable is `EnhancedMap.Desktop` (`EnhancedMap.Desktop.exe` on Windows) and
-the server executable is `EnhancedMapServer` (`EnhancedMapServer.exe` on Windows).
+The .NET desktop executable is `EnhancedMap.Desktop` (`EnhancedMap.Desktop.exe` on Windows),
+the Blood desktop executable is `EnhancedMap-Blood` (`EnhancedMap-Blood.exe` on Windows), and the
+server executable is `EnhancedMapServer` (`EnhancedMapServer.exe` on Windows).
 
 > On Linux/macOS, if the extracted executable is not marked executable, run
 > `chmod +x EnhancedMap.Desktop` (or `EnhancedMapServer`) once. On macOS you may also need to

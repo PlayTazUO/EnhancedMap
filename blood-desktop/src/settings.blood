@@ -1,0 +1,194 @@
+/// Persistent desktop configuration. The field names, defaults, XML section/attribute names and
+/// True/False spelling mirror the existing C# SettingsWindow so config.xml remains compatible.
+namespace em
+
+pub struct Settings {
+    // network
+    username: str = "You"
+    password: str = ""
+    room: str = ""
+    remembercredentials: bool = true
+    ip: str = "127.0.0.1"
+    port: str = "8887"
+    rememberserver: bool = true
+    autologin: bool = false
+    autorreconnect: bool = false
+    // general
+    showhits: bool = true
+    showstamina: bool = true
+    showmana: bool = true
+    centeruser: str = ""
+    trackdeathpoint: bool = true
+    showhiddenicon: bool = true
+    showdeathicon: bool = true
+    abbreviatenames: bool = false
+    panicsounds: bool = true
+    alertsounds: bool = true
+    smartnamesposition: bool = false
+    hidelessimportantplaces: bool = false
+    showtownsnames: bool = false
+    showguardlines: bool = true
+    showcoordinates: bool = true
+    showhouses: bool = true
+    dontrenderusersindifferentfacets: bool = false
+    // application
+    openchatatstart: bool = false
+    showfps: bool = false
+    fps: u32 = 30
+    // in-memory runtime settings (not persisted by config.xml)
+    mapkind: u32 = 0
+    zoom_index: u32 = 4
+    nameposition: u32 = 0
+    namecolor: u32 = 0xffff_ffffu32
+    // diagnostic
+    autoscroll: bool = true
+}
+
+fn bool_attr(v: bool) -> str {
+    if v { "True" } else { "False" }
+}
+
+fn xml_string_attr(doc: str, tag: str, key: str, fallback: str) -> str {
+    if xml_element_attr(doc, tag, key) is .Some(v) { v } else { fallback }
+}
+
+fn xml_bool_attr(doc: str, tag: str, key: str, fallback: bool) -> bool {
+    if xml_element_attr(doc, tag, key) is .Some(v) { xml_bool(v) } else { fallback }
+}
+
+pub fn config_from_xml(doc: str) -> Settings {
+    let s = Settings {}
+    s.username = xml_string_attr(doc, "network", "username", "You")
+    s.password = xml_string_attr(doc, "network", "password", "")
+    s.room = xml_string_attr(doc, "network", "room", "")
+    s.remembercredentials = xml_bool_attr(doc, "network", "remembercredentials", true)
+    s.ip = xml_string_attr(doc, "network", "ip", "127.0.0.1")
+    s.port = xml_string_attr(doc, "network", "port", "8887")
+    s.rememberserver = xml_bool_attr(doc, "network", "rememberserver", true)
+    s.autologin = xml_bool_attr(doc, "network", "autologin", false)
+    s.autorreconnect = xml_bool_attr(doc, "network", "autorreconnect", false)
+
+    s.showhits = xml_bool_attr(doc, "general", "showhits", true)
+    s.showstamina = xml_bool_attr(doc, "general", "showstamina", true)
+    s.showmana = xml_bool_attr(doc, "general", "showmana", true)
+    s.centeruser = xml_string_attr(doc, "general", "centeruser", "")
+    s.trackdeathpoint = xml_bool_attr(doc, "general", "trackdeathpoint", true)
+    s.showhiddenicon = xml_bool_attr(doc, "general", "showhiddenicon", true)
+    s.showdeathicon = xml_bool_attr(doc, "general", "showdeathicon", true)
+    s.abbreviatenames = xml_bool_attr(doc, "general", "abbreviatenames", false)
+    s.panicsounds = xml_bool_attr(doc, "general", "panicsounds", true)
+    s.alertsounds = xml_bool_attr(doc, "general", "alertsounds", true)
+    s.smartnamesposition = xml_bool_attr(doc, "general", "smartnamesposition", false)
+    s.hidelessimportantplaces = xml_bool_attr(doc, "general", "hidelessimportantplaces", false)
+    s.showtownsnames = xml_bool_attr(doc, "general", "showtownsnames", false)
+    s.showguardlines = xml_bool_attr(doc, "general", "showguardlines", true)
+    s.showcoordinates = xml_bool_attr(doc, "general", "showcoordinates", true)
+    s.showhouses = xml_bool_attr(doc, "general", "showhouses", true)
+    s.dontrenderusersindifferentfacets = xml_bool_attr(doc, "general", "dontrenderusersindifferentfacets", false)
+
+    s.openchatatstart = xml_bool_attr(doc, "application", "openchatatstart", false)
+    s.showfps = xml_bool_attr(doc, "application", "showfps", false)
+    let fps = xml_u64(xml_string_attr(doc, "application", "fps", "30"))
+    s.fps = if fps < 1u64 { 30u32 } else if fps > 240u64 { 240u32 } else { fps.to_u32() }
+    s.autoscroll = xml_bool_attr(doc, "diagnostic", "autoscroll", true)
+    s
+}
+
+pub fn config_to_xml(s: Settings) -> str {
+    let out: str = std.text.with_capacity(2048u64)
+    out.push("<?xml version=\"1.0\" encoding=\"utf-8\" standalone=\"yes\"?>\n")
+    out.push("<data>\n")
+    out.push("\t<network username=\"")
+    out.push(xml_escape(s.username))
+    out.push("\" password=\"")
+    out.push(xml_escape(if s.remembercredentials { s.password } else { "" }))
+    out.push("\" room=\"")
+    out.push(xml_escape(s.room))
+    out.push("\" remembercredentials=\"")
+    out.push(bool_attr(s.remembercredentials))
+    out.push("\" ip=\"")
+    out.push(xml_escape(if s.rememberserver { s.ip } else { "" }))
+    out.push("\" port=\"")
+    out.push(xml_escape(s.port))
+    out.push("\" rememberserver=\"")
+    out.push(bool_attr(s.rememberserver))
+    out.push("\" autologin=\"")
+    out.push(bool_attr(s.autologin))
+    out.push("\" autorreconnect=\"")
+    out.push(bool_attr(s.autorreconnect))
+    out.push("\" />\n")
+    out.push("\t<general showhits=\"")
+    out.push(bool_attr(s.showhits))
+    out.push("\" showstamina=\"")
+    out.push(bool_attr(s.showstamina))
+    out.push("\" showmana=\"")
+    out.push(bool_attr(s.showmana))
+    out.push("\" centeruser=\"")
+    out.push(xml_escape(s.centeruser))
+    out.push("\" trackdeathpoint=\"")
+    out.push(bool_attr(s.trackdeathpoint))
+    out.push("\" showhiddenicon=\"")
+    out.push(bool_attr(s.showhiddenicon))
+    out.push("\" showdeathicon=\"")
+    out.push(bool_attr(s.showdeathicon))
+    out.push("\" abbreviatenames=\"")
+    out.push(bool_attr(s.abbreviatenames))
+    out.push("\" panicsounds=\"")
+    out.push(bool_attr(s.panicsounds))
+    out.push("\" alertsounds=\"")
+    out.push(bool_attr(s.alertsounds))
+    out.push("\" smartnamesposition=\"")
+    out.push(bool_attr(s.smartnamesposition))
+    out.push("\" hidelessimportantplaces=\"")
+    out.push(bool_attr(s.hidelessimportantplaces))
+    out.push("\" showtownsnames=\"")
+    out.push(bool_attr(s.showtownsnames))
+    out.push("\" showguardlines=\"")
+    out.push(bool_attr(s.showguardlines))
+    out.push("\" showcoordinates=\"")
+    out.push(bool_attr(s.showcoordinates))
+    out.push("\" showhouses=\"")
+    out.push(bool_attr(s.showhouses))
+    out.push("\" dontrenderusersindifferentfacets=\"")
+    out.push(bool_attr(s.dontrenderusersindifferentfacets))
+    out.push("\" />\n")
+    out.push("\t<application openchatatstart=\"")
+    out.push(bool_attr(s.openchatatstart))
+    out.push("\" showfps=\"")
+    out.push(bool_attr(s.showfps))
+    out.push("\" fps=\"")
+    out.push_u64(if s.fps < 1u32 { 30u64 } else { s.fps.to_u64() })
+    out.push("\" />\n")
+    out.push("\t<diagnostic autoscroll=\"")
+    out.push(bool_attr(s.autoscroll))
+    out.push("\" />\n")
+    out.push("</data>\n")
+    out
+}
+
+pub fn load_config(path: str) -> Settings needs { std.sys.Fs } {
+    let exists = try { std.sys.Fs.exists(path)? } catch { std.sys.IoError { .. } => false }
+    if !exists {
+        return Settings {}
+    }
+    let text: Option<str> = try { .Some(std.sys.Fs.read_text(path)?) } catch {
+        std.sys.IoError { .. } => .None,
+        std.Malformed { .. } => .None,
+    }
+    if text is .Some(doc) { config_from_xml(doc) } else { Settings {} }
+}
+
+pub fn save_config(path: str, s: Settings) -> bool needs { std.sys.Fs } {
+    let text = config_to_xml(s)
+    let buf = std.bytes.Bytes.with_capacity(text.len + 3u64)
+    buf.push_byte(0xefu8)
+    buf.push_byte(0xbbu8)
+    buf.push_byte(0xbfu8)
+    buf.push_str(text)
+    try {
+        std.sys.Fs.write_atomic(path, buf.view_of())?
+        true
+    } catch {
+        std.sys.IoError { .. } => false,
+    }
+}

@@ -1,0 +1,170 @@
+/// Tiny XML attribute scanner/writer for the flat config.xml and maps.xml manifests the
+/// EnhancedMap desktop client reads and writes. It intentionally supports only elements with
+/// double-quoted attributes (plus basic entity escaping), which is all those files use.
+namespace em
+
+pub fn xml_escape(s: str) -> str {
+    let out: str = std.text.with_capacity(s.len + 16u64)
+    for i in 0..s.len {
+        let c = s.byte(i)
+        if c == '&' {
+            out.push("&amp;")
+        } else if c == '<' {
+            out.push("&lt;")
+        } else if c == '>' {
+            out.push("&gt;")
+        } else if c == '"' {
+            out.push("&quot;")
+        } else if c == '\'' {
+            out.push("&apos;")
+        } else {
+            out.push_byte(c)
+        }
+    }
+    out
+}
+
+pub fn xml_unescape(s: str) -> str {
+    if !s.contains("&") {
+        return s.clone()
+    }
+    let out: str = std.text.with_capacity(s.len)
+    let i: u64 = 0u64
+    while i < s.len {
+        if s.byte(i) == '&' {
+            let rest = s[i..s.len]
+            if rest.starts_with("&amp;") {
+                out.push("&")
+                i += 5u64
+            } else if rest.starts_with("&lt;") {
+                out.push("<")
+                i += 4u64
+            } else if rest.starts_with("&gt;") {
+                out.push(">")
+                i += 4u64
+            } else if rest.starts_with("&quot;") {
+                out.push("\"")
+                i += 6u64
+            } else if rest.starts_with("&apos;") {
+                out.push("'")
+                i += 6u64
+            } else {
+                out.push("&")
+                i += 1u64
+            }
+        } else {
+            out.push_byte(s.byte(i))
+            i += 1u64
+        }
+    }
+    out
+}
+
+fn is_space_byte(c: u8) -> bool {
+    c == ' ' || c == '\t' || c == '\r' || c == '\n'
+}
+
+fn is_name_end(c: u8) -> bool {
+    is_space_byte(c) || c == '>' || c == '/' || c == '='
+}
+
+/// Returns the attribute text between `<tag` and the closing `>` for the first matching
+/// opening/self-closing element, or `None` when the element is absent.
+pub fn xml_tag_attrs(doc: str, tag: str) -> Option<str> {
+    let from: u64 = 0u64
+    while from < doc.len {
+        let pos = try { std.text.find_from(doc, "<", from)? } catch { std.NotFound { .. } => doc.len }
+        if pos >= doc.len {
+            return .None
+        }
+        let name_at = pos + 1u64
+        if name_at + tag.len <= doc.len {
+            let cand = doc[name_at..name_at + tag.len]
+            if cand == tag {
+                let after = name_at + tag.len
+                if after >= doc.len || is_name_end(doc.byte(after)) {
+                    let end = after
+                    while end < doc.len && doc.byte(end) != '>' {
+                        end += 1u64
+                    }
+                    if end >= doc.len {
+                        return .None
+                    }
+                    return .Some(doc[after..end].clone())
+                }
+            }
+        }
+        from = pos + 1u64
+    }
+    .None
+}
+
+/// Reads one attribute value out of an attribute-text slice returned by [[xml_tag_attrs]].
+pub fn xml_attr(attrs: str, key: str) -> Option<str> {
+    let i: u64 = 0u64
+    while i < attrs.len {
+        while i < attrs.len && is_space_byte(attrs.byte(i)) {
+            i += 1u64
+        }
+        if i >= attrs.len {
+            break
+        }
+        let name_start = i
+        while i < attrs.len && !is_name_end(attrs.byte(i)) {
+            i += 1u64
+        }
+        let name_end = i
+        while i < attrs.len && is_space_byte(attrs.byte(i)) {
+            i += 1u64
+        }
+        let matched = name_end > name_start && attrs[name_start..name_end] == key
+        if i < attrs.len && attrs.byte(i) == '=' {
+            i += 1u64
+            while i < attrs.len && is_space_byte(attrs.byte(i)) {
+                i += 1u64
+            }
+            if i < attrs.len && (attrs.byte(i) == '"' || attrs.byte(i) == '\'') {
+                let quote = attrs.byte(i)
+                i += 1u64
+                let val_start = i
+                while i < attrs.len && attrs.byte(i) != quote {
+                    i += 1u64
+                }
+                let val_end = i
+                if i < attrs.len {
+                    i += 1u64
+                }
+                if matched {
+                    return .Some(xml_unescape(attrs[val_start..val_end].clone()))
+                }
+            }
+        }
+    }
+    .None
+}
+
+/// Reads attribute `key` from directly child element `tag` of `doc`.
+pub fn xml_element_attr(doc: str, tag: str, key: str) -> Option<str> {
+    if xml_tag_attrs(doc, tag) is .Some(attrs) {
+        return xml_attr(attrs, key)
+    }
+    .None
+}
+
+pub fn xml_bool(s: str) -> bool {
+    if s.is_empty() {
+        return false
+    }
+    let c = s.byte(0u64)
+    c == 'T' || c == 't' || c == '1' || c == 'Y' || c == 'y'
+}
+
+pub fn xml_u64(s: str) -> u64 {
+    let t = s.trim()
+    try { std.num.parse_u64(t)? } catch { _ => 0u64 }
+}
+
+pub fn xml_i64(s: str) -> i64 {
+    let t = s.trim()
+    try { std.num.parse_i64(t)? } catch { _ => 0i64 }
+}

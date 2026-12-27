@@ -1,0 +1,689 @@
+/// EnhancedMap wire protocol: packet builders and the incremental server-stream parser.
+///
+/// Frame format: `[id, lenLo, lenHi]` followed by payload; the little-endian u16 length includes
+/// the 3-byte header.  Everything here is pure byte manipulation over `App` state so the outer
+/// loop can own the socket itself.
+namespace em
+
+pub fn proto_version() -> u8 { 2u8 }
+
+// ------------------------------------------------------------------ writers
+
+pub fn pkt_new(id: u8) -> Vec<u8> {
+    let p: Vec<u8> = []
+    p.push_byte(id)
+    p.push_byte(0u8)
+    p.push_byte(0u8)
+    p
+}
+
+pub fn pkt_bool(mut p: Vec<u8>, v: bool) {
+    p.push_byte(if v { 1u8 } else { 0u8 })
+}
+
+pub fn pkt_u16(mut p: Vec<u8>, v: u16) {
+    p.push_u16_le(v)
+}
+
+pub fn pkt_u32(mut p: Vec<u8>, v: u32) {
+    p.push_u32_le(v)
+}
+
+pub fn pkt_f32(mut p: Vec<u8>, v: f32) {
+    p.push_u32_le(std.f32.to_bits(v))
+}
+
+pub fn pkt_str(mut p: Vec<u8>, s: str) {
+    p.push_str(s)
+}
+
+pub fn pkt_len_u8(n: u64) -> u8 {
+    if n > 255u64 { 255u8 } else { n.to_u8() }
+}
+
+pub fn pkt_len_u16(n: u64) -> u16 {
+    if n > 65535u64 { 65535u16 } else { n.to_u16() }
+}
+
+/// Writes a one-byte length followed by the string bytes.
+pub fn pkt_str8(mut p: Vec<u8>, s: str) {
+    p.push_byte(pkt_len_u8(s.len))
+    p.push_str(s)
+}
+
+pub fn pkt_finish(p: Vec<u8>) -> Vec<u8> {
+    let out: Vec<u8> = p.clone()
+    let view: [u8] = out.view_of()
+    let n: u64 = view.len
+    let total: u16 = if n > 65535u64 { 65535u16 } else { n.to_u16() }
+    out.put_u16_le(1u64, total)
+    out
+}
+
+pub fn pkt_protocol_request() -> Vec<u8> {
+    let p = pkt_new(0x2Bu8)
+    p.push_byte(0u8)
+    pkt_finish(p)
+}
+
+pub fn pkt_keepalive() -> Vec<u8> {
+    let p = pkt_new(0x2Au8)
+    pkt_finish(p)
+}
+
+pub fn pkt_login(username: str, password: str, room: str) -> Vec<u8> {
+    let p = pkt_new(0x1Fu8)
+    p.push_byte(pkt_len_u8(username.len))
+    p.push_byte(pkt_len_u8(password.len))
+    p.push_str(username)
+    p.push_str(password)
+    if room.len > 0u64 {
+        p.push_byte(pkt_len_u8(room.len))
+        p.push_str(room)
+    }
+    pkt_finish(p)
+}
+
+pub fn pkt_chat(message: str, color: u32) -> Vec<u8> {
+    let p = pkt_new(0x23u8)
+    p.push_u16_le(pkt_len_u16(message.len))
+    p.push_u32_le(color)
+    p.push_str(message)
+    pkt_finish(p)
+}
+
+pub fn pkt_alert(x: i32, y: i32) -> Vec<u8> {
+    let p = pkt_new(0x27u8)
+    p.push_u16_le(x.to_u16())
+    p.push_u16_le(y.to_u16())
+    pkt_finish(p)
+}
+
+pub fn pkt_player_data(
+    x: u16, y: u16, map: u8,
+    hp: u16, stam: u16, mana: u16,
+    maxhp: u16, maxstam: u16, maxmana: u16,
+    flag: u8, dead: bool, panic: bool,
+    color: u32, font_name: str, font_size: f32, font_style: u8
+) -> Vec<u8> {
+    let p = pkt_new(0x25u8)
+    p.push_u16_le(x)
+    p.push_u16_le(y)
+    p.push_byte(map)
+    p.push_u16_le(hp)
+    p.push_u16_le(stam)
+    p.push_u16_le(mana)
+    p.push_u16_le(maxhp)
+    p.push_u16_le(maxstam)
+    p.push_u16_le(maxmana)
+    p.push_byte(flag)
+    pkt_bool(mut p, dead)
+    pkt_bool(mut p, panic)
+    p.push_u32_le(color)
+    pkt_str8(mut p, font_name)
+    p.push_u32_le(std.f32.to_bits(font_size))
+    p.push_byte(font_style)
+    pkt_finish(p)
+}
+
+pub fn pkt_remote(keyword: str, args: [str]) -> Vec<u8> {
+    let p = pkt_new(0x21u8)
+    p.push_byte(0u8) // ServerMessageType.Normal
+    pkt_str8(mut p, keyword)
+    p.push_byte(pkt_len_u8(args.len()))
+    let i: u64 = 0u64
+    while i < args.len {
+        let arg: str = args[i]
+        pkt_str8(mut p, arg)
+        i += 1u64
+    }
+    pkt_finish(p)
+}
+
+pub fn pkt_shared_add(x: u16, y: u16, map: u8, description: str) -> Vec<u8> {
+    let p = pkt_new(0x31u8)
+    pkt_bool(mut p, false)
+    p.push_u16_le(x)
+    p.push_u16_le(y)
+    p.push_byte(map)
+    pkt_str8(mut p, description)
+    pkt_finish(p)
+}
+
+pub fn pkt_shared_remove(x: u16, y: u16, map: u8) -> Vec<u8> {
+    let p = pkt_new(0x31u8)
+    pkt_bool(mut p, true)
+    p.push_u16_le(x)
+    p.push_u16_le(y)
+    p.push_byte(map)
+    pkt_finish(p)
+}
+
+// ------------------------------------------------------------------ readers
+
+struct Reader {
+    data: [u8]
+    pos: u64 = 0u64
+}
+
+fn Reader.remaining(r: Reader) -> u64 {
+    if r.pos >= r.data.len() { 0u64 } else { r.data.len() - r.pos }
+}
+
+fn Reader.u8(mut r: Reader) -> u8 {
+    if r.pos < r.data.len() {
+        let b: u8 = r.data[r.pos]
+        r.pos += 1u64
+        b
+    } else {
+        0u8
+    }
+}
+
+fn Reader.u16(mut r: Reader) -> u16 {
+    let lo: u16 = r.u8().to_u16()
+    let hi: u16 = r.u8().to_u16()
+    lo | (hi << 8u16)
+}
+
+fn Reader.u32(mut r: Reader) -> u32 {
+    let b0: u32 = r.u8().to_u32()
+    let b1: u32 = r.u8().to_u32()
+    let b2: u32 = r.u8().to_u32()
+    let b3: u32 = r.u8().to_u32()
+    b0 | (b1 << 8u32) | (b2 << 16u32) | (b3 << 24u32)
+}
+
+fn Reader.f32(mut r: Reader) -> f32 {
+    std.f32.from_bits(r.u32())
+}
+
+/// Reads `n` bytes as text; bytes >= 128 are treated as Latin-1 scalars so names never trap.
+fn Reader.ascii(mut r: Reader, n: u64) -> str {
+    let s = std.text.with_capacity(n)
+    let i: u64 = 0u64
+    while i < n {
+        let b = r.u8()
+        if b < 128u8 {
+            s.push_byte(b)
+        } else {
+            s.push_scalar(b.to_u32())
+        }
+        i += 1u64
+    }
+    s
+}
+
+fn Reader.ascii8(mut r: Reader) -> str {
+    let n: u64 = r.u8().to_u64()
+    r.ascii(n)
+}
+
+// ------------------------------------------------------------------ dispatch
+
+pub fn App.sys_msg(mut a: App, text: str) {
+    a.add_log(text, 83u32)
+    a.chat.push(ChatEntry {
+        name: "System".clone(),
+        message: text.clone(),
+        color: a.settings.namecolor,
+        is_self: false
+    })
+    if a.chat.len() > 400u64 {
+        let _ = a.chat.try_remove(0u64)
+    }
+}
+
+/// Parses every complete frame in `data` and returns the number of bytes consumed.
+pub fn App.process_stream(mut a: App, data: [u8]) -> u64 {
+    let total: u64 = data.len
+    let off: u64 = 0u64
+    while off + 3u64 <= total {
+        let id: u8 = data[off]
+        let lo: u16 = data[off + 1u64].to_u16()
+        let hi: u16 = data[off + 2u64].to_u16()
+        let flen: u64 = (lo | (hi << 8u16)).to_u64()
+        if flen < 3u64 { break }
+        if off + flen > total { break }
+        let frame: [u8] = data[off..off + flen]
+        handle_frame(mut a, id, frame)
+        off += flen
+    }
+    off
+}
+
+fn handle_frame(mut a: App, id: u8, frame: [u8]) {
+    let payload: [u8] = frame[3u64..frame.len()]
+    if id == 0x1Fu8 {
+        handle_login(mut a, payload)
+    } else if id == 0x21u8 {
+        handle_server_response(mut a, payload)
+    } else if id == 0x23u8 {
+        handle_chat(mut a, payload)
+    } else if id == 0x25u8 {
+        handle_user_data(mut a, payload)
+    } else if id == 0x27u8 {
+        handle_alert(mut a, payload)
+    } else if id == 0x29u8 {
+        handle_user_connection(mut a, payload)
+    } else if id == 0x2Bu8 {
+        handle_protocol_choose(mut a, payload)
+    } else if id == 0x2Du8 {
+        handle_chat_response(mut a, payload)
+    } else if id == 0x2Fu8 {
+        handle_server_message(mut a, payload)
+    } else if id == 0x31u8 {
+        handle_shared_label(mut a, payload)
+    } else if id == 0x33u8 {
+        handle_room_roster(mut a, payload)
+    }
+}
+
+fn handle_login(mut a: App, payload: [u8]) {
+    let r = Reader { data: payload, pos: 0u64 }
+    let ok = r.u8()
+    if ok == 1u8 {
+        a.net.access_level = r.u8()
+        let _name = r.ascii8()
+        let proto = r.u8()
+        if r.remaining() > 0u64 {
+            let room = r.ascii8()
+            a.net.room = room
+        }
+        if proto != a.net.protocol {
+            a.sys_msg("[Login] Wrong protocol. Update your map!")
+            a.need_disconnect = true
+        } else {
+            a.net.can_send = true
+            a.net.status = 2u8
+            a.net.retry_count = 0u32
+            a.net.reconnect_at_ms = 0u64
+            a.net.last_error = ""
+            a.sys_msg("[Login] Accepted on server!")
+        }
+    } else {
+        a.sys_msg("[Login] Refused from server :(")
+        a.need_disconnect = true
+    }
+}
+
+fn handle_protocol_choose(mut a: App, payload: [u8]) {
+    let r = Reader { data: payload, pos: 0u64 }
+    let proto = r.u8()
+    a.net.protocol = proto
+    let packet = pkt_login(a.settings.username, a.settings.password, a.settings.room)
+    a.enqueue(packet)
+}
+
+fn handle_server_response(mut a: App, payload: [u8]) {
+    let r = Reader { data: payload, pos: 0u64 }
+    let _msg_type = r.u8()
+    let n: u64 = r.u16().to_u64()
+    let msg = r.ascii(n)
+    let suppress_raw = a.handle_manager_response(msg.clone())
+    if !suppress_raw {
+        a.admin_responses.push(msg.clone())
+        if a.admin_responses.len() > 200u64 {
+            let _ = a.admin_responses.try_remove(0u64)
+        }
+        a.add_log(msg, 0xffff_ffffu32)
+    }
+    if msg == "PASSWORDCHANGED" && a.new_password.len > 0u64 {
+        a.settings.password = a.new_password.clone()
+        a.pw_current = "".clone()
+        a.pw_new = "".clone()
+        a.pw_confirm = "".clone()
+        a.new_password = "".clone()
+        a.add_log("Password changed.", 0x80FF80u32)
+    }
+}
+
+fn handle_chat(mut a: App, payload: [u8]) {
+    let r = Reader { data: payload, pos: 0u64 }
+    let n: u64 = r.u16().to_u64()
+    let color = r.u32()
+    let message = r.ascii(n)
+    let username = r.ascii8()
+    if a.user_index(username) is .Some(ix) {
+        a.users[ix].last_seen_ms = a.tick_ms
+    }
+    a.add_chat(username, message, color, false)
+}
+
+fn handle_user_data(mut a: App, payload: [u8]) {
+    let r = Reader { data: payload, pos: 0u64 }
+    let x: u16 = r.u16()
+    let y: u16 = r.u16()
+    let map: u8 = r.u8()
+    let hp: u16 = r.u16()
+    let stam: u16 = r.u16()
+    let mana: u16 = r.u16()
+    let maxhp: u16 = r.u16()
+    let maxstam: u16 = r.u16()
+    let maxmana: u16 = r.u16()
+    let flag: u8 = r.u8()
+    let _dead_marker: bool = r.u8() != 0u8
+    let panic: bool = r.u8() != 0u8
+    let color: u32 = r.u32()
+    let font_name = r.ascii8()
+    let font_size: f32 = r.f32()
+    let font_style: u8 = r.u8()
+    let username = r.ascii8()
+
+    if username.len == 0u64 { return }
+
+    let ix = a.ensure_user(username)
+    let was_panic = a.users[ix].panic
+    a.users[ix].has_pos = true
+    a.users[ix].x = x.to_i32()
+    a.users[ix].y = y.to_i32()
+    a.users[ix].map = map.to_u32()
+    a.users[ix].hp = hp.to_u32()
+    a.users[ix].stam = stam.to_u32()
+    a.users[ix].mana = mana.to_u32()
+    a.users[ix].maxhp = maxhp.to_u32()
+    a.users[ix].maxstam = maxstam.to_u32()
+    a.users[ix].maxmana = maxmana.to_u32()
+    a.users[ix].flag = flag
+    a.users[ix].color = color
+    a.users[ix].font = font_name
+    a.users[ix].font_size = font_size
+    a.users[ix].font_style = font_style
+    a.users[ix].connected = true
+    a.users[ix].last_seen_ms = a.tick_ms
+
+    if flag == 1u8 {
+        a.users[ix].poisoned = true
+    } else if flag == 2u8 {
+        a.users[ix].yellow_hits = true
+    } else if flag == 3u8 {
+        a.users[ix].paralyzed = true
+    } else if flag == 4u8 {
+        let was_dead = a.users[ix].dead
+        if !was_dead && a.settings.trackdeathpoint {
+            let ux = a.users[ix].x
+            let uy = a.users[ix].y
+            let umap = a.users[ix].map
+            a.deaths.push(DeathEntry {
+                name: username.clone(),
+                x: ux,
+                y: uy,
+                map: umap,
+                expires_ms: a.tick_ms + 900_000u64
+            })
+        }
+        a.users[ix].dead = true
+    } else if flag == 5u8 {
+        a.users[ix].hidden = true
+    } else {
+        a.users[ix].hidden = false
+        a.users[ix].poisoned = false
+        a.users[ix].yellow_hits = false
+        a.users[ix].paralyzed = false
+        a.users[ix].dead = false
+    }
+
+    let tracked = a.view.followed == username
+    if was_panic && panic {
+        if a.tick_ms >= a.users[ix].panic_last_ms {
+            a.users[ix].panic_last_ms = a.tick_ms + 5_000u64
+            let ux = a.users[ix].x
+            let uy = a.users[ix].y
+            let umap = a.users[ix].map
+            a.sys_msg("[Panic][${username}] Needs help to: (${ux}, ${uy}) - Map: ${umap}")
+        }
+    } else if !was_panic && panic {
+        let _ = tracked
+        a.sys_msg("[Panic][${username}] Starts to panic!")
+        a.users[ix].panic_last_ms = a.tick_ms + 5_000u64
+    } else if was_panic && !panic {
+        a.sys_msg("[Panic][${username}] Stopped to panic.")
+    }
+    a.users[ix].panic = panic
+
+    // auto-follow the remembered center user once it reports a position
+    if a.settings.centeruser.len > 0u64 && a.settings.centeruser == username && a.view.followed.len == 0u64 {
+        a.view.followed = username.clone()
+        a.view.free_view = false
+    }
+    if !a.view.free_view && a.view.followed == username {
+        a.view.x = a.users[ix].x.to_f32()
+        a.view.y = a.users[ix].y.to_f32()
+        if a.facet != a.users[ix].map && a.users[ix].map < 6u32 {
+            a.facet = a.users[ix].map
+            a.need_map_load = true
+            a.map_loaded = false
+        }
+        a.need_upload = true
+    }
+}
+
+fn handle_alert(mut a: App, payload: [u8]) {
+    let r = Reader { data: payload, pos: 0u64 }
+    let x: u16 = r.u16()
+    let y: u16 = r.u16()
+    let username = r.ascii8()
+    let _ix = a.ensure_user(username)
+    let tracked = a.view.followed == username
+    a.signals.push(SignalEntry {
+        x: x.to_i32(),
+        y: y.to_i32(),
+        map: a.facet,
+        started_ms: a.tick_ms,
+        alert: tracked
+    })
+    a.sys_msg("[Alert][${username}] sends an alert!")
+}
+
+fn handle_user_connection(mut a: App, payload: [u8]) {
+    let r = Reader { data: payload, pos: 0u64 }
+    let login: bool = r.u8() != 0u8
+    let username = r.ascii8()
+    if username.len == 0u64 { return }
+    if login {
+        if a.user_index(username) is .None {
+            a.sys_msg("[Login][${username}]: Connected.")
+        }
+        let ix = a.ensure_user(username)
+        a.users[ix].connected = true
+        a.users[ix].last_seen_ms = a.tick_ms
+    } else {
+        let existed = a.user_index(username) is .Some(_)
+        if existed {
+            a.sys_msg("[Logout][${username}]: Disconnected.")
+        }
+        a.remove_user(username)
+    }
+}
+
+pub fn App.remove_user(mut a: App, username: str) {
+    if a.user_index(username) is .Some(ix) {
+        let _ = a.users.try_remove(ix)
+    }
+    a.remove_shared_labels_of(username)
+    if a.view.followed == username {
+        a.view.followed = ""
+        a.view.free_view = true
+    }
+}
+
+fn handle_chat_response(mut a: App, payload: [u8]) {
+    let r = Reader { data: payload, pos: 0u64 }
+    let allow: bool = r.u8() != 0u8
+    if allow && a.pending_chat.len() > 0u64 {
+        let msg = a.pending_chat[0u64].clone()
+        let _ = a.pending_chat.try_remove(0u64)
+        if msg.len > 0u64 {
+            let self_name = a.settings.username
+            let color = a.settings.namecolor
+            a.add_chat(self_name, msg, color, true)
+        }
+    }
+}
+
+fn handle_server_message(mut a: App, payload: [u8]) {
+    let r = Reader { data: payload, pos: 0u64 }
+    let n: u64 = r.u16().to_u64()
+    let msg = r.ascii(n)
+    let color = r.u32()
+    let _ = color
+    a.sys_msg("[EnhancedMapServer]: ${msg}")
+}
+
+fn handle_shared_label(mut a: App, payload: [u8]) {
+    let r = Reader { data: payload, pos: 0u64 }
+    let toremove: bool = r.u8() != 0u8
+    let x: u16 = r.u16()
+    let y: u16 = r.u16()
+    let map: u8 = r.u8()
+    if toremove {
+        let username = r.ascii8()
+        let i: u64 = 0u64
+        let removed = false
+        while i < a.pins.len() {
+            if a.pins[i].shared && a.pins[i].owner == username && a.pins[i].x == x.to_i32() && a.pins[i].y == y.to_i32() && a.pins[i].map == map.to_u32() {
+                let _ = a.pins.try_remove(i)
+                removed = true
+                break
+            }
+            i += 1u64
+        }
+        if removed || username.len > 0u64 {
+            a.sys_msg("[SharedLabel][${username}] Removed a shared label!")
+        }
+    } else {
+        let description = r.ascii8()
+        let username = r.ascii8()
+        if username.len > 0u64 {
+            let ix = a.ensure_user(username)
+            a.users[ix].connected = true
+            a.users[ix].last_seen_ms = a.tick_ms
+            a.pins.push(PinEntry {
+                owner: username.clone(),
+                x: x.to_i32(),
+                y: y.to_i32(),
+                map: map.to_u32(),
+                description: description,
+                shared: true
+            })
+            a.sys_msg("[SharedLabel][${username}] Added a shared label!")
+        }
+    }
+}
+
+fn handle_room_roster(mut a: App, payload: [u8]) {
+    let r = Reader { data: payload, pos: 0u64 }
+    let count: u64 = r.u8().to_u64()
+    let names: Vec<str> = []
+    let i: u64 = 0u64
+    while i < count {
+        let n = r.ascii8()
+        if n.len > 0u64 {
+            names.push(n)
+        }
+        i += 1u64
+    }
+    // Remove users no longer listed, along with their shared labels.
+    let ui: u64 = 0u64
+    while ui < a.users.len() {
+        let found = false
+        let j: u64 = 0u64
+        while j < names.len() {
+            if names[j] == a.users[ui].name {
+                found = true
+                break
+            }
+            j += 1u64
+        }
+        if found {
+            ui += 1u64
+        } else {
+            let gone = a.users[ui].name.clone()
+            let _ = a.users.try_remove(ui)
+            a.remove_shared_labels_of(gone)
+            if a.view.followed == gone {
+                a.view.followed = ""
+                a.view.free_view = true
+            }
+        }
+    }
+    let j: u64 = 0u64
+    while j < names.len() {
+        let ix = a.ensure_user(names[j])
+        a.users[ix].connected = true
+        a.users[ix].last_seen_ms = a.tick_ms
+        j += 1u64
+    }
+    // Re-apply remembered center user once it joins the roster.
+    if a.settings.centeruser.len > 0u64 && a.view.followed.len == 0u64 {
+        if a.user_index(a.settings.centeruser) is .Some(ix) {
+            let nm = a.users[ix].name.clone()
+            a.view.followed = nm
+            a.view.free_view = false
+        }
+    }
+}
+
+test "packet framing writes little-endian total length including header" {
+    let p = pkt_protocol_request()
+    assert p.len() == 4u64
+    assert p[0u64] == 0x2Bu8
+    assert p[1u64] == 4u8
+    assert p[2u64] == 0u8
+    assert p[3u64] == 0u8
+}
+
+test "login packet layout" {
+    let p = pkt_login("bob", "pw", "room")
+    assert p[0u64] == 0x1Fu8
+    assert p[3u64] == 3u8
+    assert p[4u64] == 2u8
+    assert p[5u64] == 98u8 // 'b'
+    assert p[10u64] == 4u8 // room len
+}
+
+test "remote packet encodes keyword and args" {
+    let args: Vec<str> = []
+    args.push("alice".clone())
+    let args_slice: [str] = args.view_of()
+    let p = pkt_remote("kick", args_slice)
+    assert p[0u64] == 0x21u8
+    assert p[3u64] == 0u8
+    assert p[4u64] == 4u8
+    assert p[5u64] == 107u8 // 'k'
+}
+
+test "process_stream parses one chat frame and consumes exactly its bytes" {
+    let chat = pkt_chat("hello", 0x11223344u32)
+    // build a fake server chat frame 0x23: msglen, color, msg, namelen+name
+    let f = pkt_new(0x23u8)
+    f.push_u16_le(5u16)
+    f.push_u32_le(0x11223344u32)
+    f.push_str("hello")
+    f.push_byte(3u8)
+    f.push_str("bob")
+    let frame = pkt_finish(f)
+    let a = App {}
+    let consumed = a.process_stream(frame.view_of())
+    assert consumed == frame.len()
+    assert a.chat.len() == 1u64
+    assert a.chat[0u64].name == "bob"
+    assert a.chat[0u64].message == "hello"
+    let _ = chat
+}
+
+test "process_stream waits for a complete frame" {
+    let f = pkt_new(0x29u8)
+    f.push_byte(1u8)
+    f.push_byte(3u8)
+    f.push_str("bob")
+    let frame = pkt_finish(f)
+    let a = App {}
+    let partial: [u8] = frame.view_of()[0u64..2u64]
+    assert a.process_stream(partial) == 0u64
+    // then the rest arrives: parser receives the entire buffer from the outer loop
+    let consumed = a.process_stream(frame.view_of())
+    assert consumed == frame.len()
+    assert a.users.len() == 1u64
+    assert a.users[0u64].name == "bob"
+}

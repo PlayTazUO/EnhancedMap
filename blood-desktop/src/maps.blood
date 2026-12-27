@@ -1,0 +1,834 @@
+/// Map manifest loading/saving, map image loading and UO terrain (MUL / LegacyMUL.uop) PNG
+/// generation, mirroring `MapsManager` from the C# client.
+namespace em
+
+pub struct MapFileInfo {
+    index: u32 = 0
+    path: str = ""
+    is_uop: bool = false
+}
+
+pub struct UopRegion {
+    offset: u64 = 0
+    length: u64 = 0
+}
+
+fn map_standard_name(index: u32) -> str {
+    match index {
+        0u32 => "Felucca"
+        1u32 => "Trammel"
+        2u32 => "Ilshenar"
+        3u32 => "Malas"
+        4u32 => "Tokuno"
+        5u32 => "TerMur"
+        _ => "Map"
+    }
+}
+
+pub fn standard_map_size(index: u32) -> (u32, u32) {
+    match index {
+        0u32 => (7168u32, 4096u32)
+        1u32 => (7168u32, 4096u32)
+        2u32 => (2304u32, 1600u32)
+        3u32 => (2560u32, 2048u32)
+        4u32 => (1448u32, 1448u32)
+        5u32 => (1280u32, 4096u32)
+        _ => (0u32, 0u32)
+    }
+}
+
+// ------------------------------------------------------------------ manifest
+
+fn parse_map_tag_name(tag_body: str) -> str {
+    let i: u64 = 0u64
+    while i < tag_body.len {
+        let c = tag_body.byte(i)
+        if c == ' ' || c == '\t' || c == '\r' || c == '\n' || c == '/' || c == '>' {
+            break
+        }
+        i += 1u64
+    }
+    if i == 0u64 {
+        "".clone()
+    } else {
+        tag_body[0u64..i].clone()
+    }
+}
+
+/// Parses `<maps><Name index="0" fileindex="0" width="7168" height="4096" />...</maps>`.
+pub fn parse_maps_xml(doc: str) -> Vec<MapEntry> {
+    let maps: Vec<MapEntry> = []
+    let root_at: Option<u64> = try { .Some(std.text.find(doc, "<maps")?) } catch { err => .None }
+    if root_at is .None {
+        return maps
+    }
+    let root_open = root_at.unwrap_or(0u64)
+    let end = try { std.text.find_from(doc, "</maps>", root_open)? } catch { err => doc.len }
+    let body_start = try { std.text.find_from(doc, ">", root_open)? } catch { err => doc.len }
+    let pos: u64 = body_start + 1u64
+    while pos < end {
+        let lt: Option<u64> = try { .Some(std.text.find_from(doc, "<", pos)?) } catch { err => .None }
+        if lt is .None {
+            break
+        }
+        let start = lt.unwrap_or(end)
+        if start >= end {
+            break
+        }
+        let gt_rel: Option<u64> = try { .Some(std.text.find_from(doc, ">", start + 1u64)?) } catch { err => .None }
+        if gt_rel is .None {
+            break
+        }
+        let gt = gt_rel.unwrap_or(end)
+        if gt > end {
+            break
+        }
+        let tag = doc[start + 1u64..gt]
+        if tag.len > 0u64 && tag.byte(0u64) != '/' && tag.byte(0u64) != '?' && tag.byte(0u64) != '!' {
+            let name = parse_map_tag_name(tag)
+            if name != "" && name != "maps" {
+                let attrs = tag
+                let index = parse_manifest_attr_u32(attrs, "index", 0u32)
+                let fileindex = parse_manifest_attr_u32(attrs, "fileindex", index)
+                let width = parse_manifest_attr_u32(attrs, "width", 0u32)
+                let height = parse_manifest_attr_u32(attrs, "height", 0u32)
+                if width > 0u32 && height > 0u32 {
+                    maps.push(MapEntry { index, file_index: fileindex, width, height, name })
+                }
+            }
+        }
+        pos = gt + 1u64
+    }
+    // Sort by index ascending.
+    maps.sort_by(|a: MapEntry, b: MapEntry| -> std.Ordering { a.index.cmp(b.index) })
+    maps
+}
+
+fn parse_manifest_attr_u32(attrs: str, key: str, fallback: u32) -> u32 {
+    if xml_attr(attrs, key) is .Some(v) {
+        return parse_uint_fallback(v, fallback)
+    }
+    fallback
+}
+
+pub fn maps_xml_text(maps: Vec<MapEntry>) -> str {
+    let out: str = std.text.with_capacity(1024u64)
+    out.push("<?xml version=\"1.0\" encoding=\"utf-8\" standalone=\"yes\"?>\n")
+    out.push("<maps>\n")
+    for m in maps {
+        out.push("\t<")
+        out.push(xml_escape(m.name))
+        out.push(" index=\"")
+        out.push_u64(m.index.to_u64())
+        out.push("\" fileindex=\"")
+        out.push_u64(m.file_index.to_u64())
+        out.push("\" width=\"")
+        out.push_u64(m.width.to_u64())
+        out.push("\" height=\"")
+        out.push_u64(m.height.to_u64())
+        out.push("\" />\n")
+    }
+    out.push("</maps>")
+    out
+}
+
+pub fn save_maps(a: App) needs { std.sys.Fs } {
+    try {
+        std.sys.Fs.write_atomic(std.path.join(a.base_dir, "maps.xml"), maps_xml_text(a.maps))?
+    } catch { err => () }
+}
+
+pub fn load_maps(mut a: App) needs { std.sys.Fs } {
+    a.maps.clear()
+    let path = std.path.join(a.base_dir, "maps.xml")
+    let doc: Option<str> = try { .Some(std.sys.Fs.read_text(path)?) } catch { err => .None }
+    if doc is .Some(text) {
+        let parsed = parse_maps_xml(text)
+        for m in parsed {
+            a.maps.push(m.clone())
+        }
+    }
+}
+
+// ------------------------------------------------------------------ map image loading
+
+fn has_png_signature(bytes: [u8]) -> bool {
+    bytes.len >= 4u64 && bytes[0u64] == 0x89u8 && bytes[1u64] == 0x50u8 && bytes[2u64] == 0x4Eu8 && bytes[3u64] == 0x47u8
+}
+
+fn decode_map_bytes(bytes: Vec<u8>) -> Vec<u8> {
+    let n: u64 = bytes.len()
+    let is_png: bool = n >= 4u64 && bytes[0u64] == 0x89u8 && bytes[1u64] == 0x50u8 && bytes[2u64] == 0x4Eu8 && bytes[3u64] == 0x47u8
+    if is_png {
+        return bytes.clone()
+    }
+    // Legacy `.map` obfuscation from RenderMap.ReadMapBytes.
+    let code = [0x57u8, 0x65u8, 0x6Cu8, 0x63u8, 0x6Fu8, 0x6Du8, 0x65u8, 0x20u8, 0x74u8, 0x6Fu8, 0x20u8, 0x45u8, 0x6Eu8, 0x68u8, 0x61u8, 0x6Eu8, 0x63u8, 0x65u8, 0x64u8, 0x4Du8, 0x61u8, 0x70u8, 0x21u8, 0x20u8, 0x54u8, 0x68u8, 0x69u8, 0x73u8, 0x20u8, 0x69u8, 0x73u8, 0x20u8, 0x61u8, 0x20u8, 0x6Eu8, 0x65u8, 0x77u8, 0x20u8, 0x70u8, 0x72u8, 0x6Fu8, 0x6Au8, 0x65u8, 0x63u8, 0x74u8, 0x20u8, 0x74u8, 0x6Fu8, 0x20u8, 0x65u8, 0x78u8, 0x70u8, 0x6Cu8, 0x6Fu8, 0x72u8, 0x65u8, 0x20u8, 0x55u8, 0x4Fu8, 0x20u8, 0x57u8, 0x6Fu8, 0x72u8, 0x6Cu8, 0x64u8, 0x21u8, 0x21u8]
+    let out: Vec<u8> = bytes.clone()
+    let lshift: u8 = ((n >> 2u64) & 255u64).to_u8()
+    let idx: u64 = 0u64
+    let rem: u64 = n
+    while rem > 0u64 {
+        let cv: u8 = code[rem & 63u64]
+        let v: u8 = bytes[idx]
+        v = v ^ cv
+        v = v.wrapping_add(139u8)
+        v = v ^ lshift
+        v = v.wrapping_sub(17u8)
+        out[idx] = v
+        let shifted: u8 = v >> 3u8
+        lshift = lshift.wrapping_sub(shifted)
+        idx += 1u64
+        rem -= 1u64
+    }
+    out
+}
+
+pub fn map_image_path(a: App, index: u32) -> str {
+    let detailed = a.settings.mapkind == 0u32
+    let file: str = if detailed { "2Dmap" } else { "map" }
+    let png: str = "${file}${index}.png"
+    std.path.join(std.path.join(a.base_dir, "Maps"), png)
+}
+
+pub fn App.ensure_map_loaded(mut a: App) needs { std.sys.Fs } {
+    if a.map_loaded && a.map_pixels_facet == a.facet && a.map_pixels_kind == a.settings.mapkind {
+        return
+    }
+    a.map_loaded = false
+    a.map_pixels.clear()
+    a.map_pix_w = 0u32
+    a.map_pix_h = 0u32
+    a.map_error = ""
+    let path = map_image_path(a, a.facet)
+    let exists: bool = try { std.sys.Fs.exists(path)? } catch { err => false }
+    if !exists {
+        a.map_error = "Map image not found: ${path}"
+        a.add_log(a.map_error.clone(), 0xFFB060u32)
+        a.map_loaded = false
+        return
+    }
+    let raw: Option<Vec<u8>> = try { .Some(std.sys.Fs.read(path)?) } catch { err => .None }
+    if raw is .None {
+        a.map_error = "Unable to read map image: ${path}"
+        return
+    }
+    let data: Vec<u8> = decode_map_bytes(raw.unwrap_or([]))
+    let view: [u8] = data.view_of()
+    let pixels: Vec<u8> = []
+    let dims = decode_image_rgba(view, mut pixels)
+    if dims is .Some((w, h)) {
+        a.map_pixels = move pixels
+        a.map_pix_w = w
+        a.map_pix_h = h
+        a.map_pixels_facet = a.facet
+        a.map_pixels_kind = a.settings.mapkind
+        a.map_loaded = true
+        a.need_upload = true
+    } else {
+        a.map_error = "Unable to decode map image: ${path}"
+        a.add_log(a.map_error.clone(), 0xFFB060u32)
+        a.map_loaded = false
+    }
+}
+
+// ------------------------------------------------------------------ map generation
+
+fn file_stem_u32(name: str, suffix_len: u64) -> Option<u32> {
+    if name.len <= 3u64 + suffix_len {
+        return .None
+    }
+    let digits = name[3u64..name.len - suffix_len]
+    if digits.len == 0u64 {
+        return .None
+    }
+    let v: u64 = 0u64
+    for i in 0u64..digits.len {
+        let c = digits.byte(i)
+        if !std.text.is_ascii_digit(c) {
+            return .None
+        }
+        v = v * 10u64 + (c - '0').to_u64()
+    }
+    if v < 6u64 {
+        .Some(v.to_u32())
+    } else {
+        .None
+    }
+}
+
+fn lower_ascii(s: str) -> str {
+    let out: str = std.text.with_capacity(s.len)
+    for i in 0u64..s.len {
+        let c = s.byte(i)
+        if c >= 'A' && c <= 'Z' {
+            out.push_byte(c + 32u8)
+        } else {
+            out.push_byte(c)
+        }
+    }
+    out
+}
+
+pub fn find_map_files(folder: str) -> Vec<MapFileInfo> needs { std.sys.Fs } {
+    let found: Vec<MapFileInfo> = []
+    let entries: Vec<std.sys.DirEntry> = try { std.sys.Fs.list(folder)? } catch { err => [] }
+    for e in entries {
+        let low = lower_ascii(e.name)
+        if !low.starts_with("map") {
+            continue
+        }
+        let idx: Option<u32> = .None
+        let is_uop = false
+        if low.ends_with(".mul") {
+            idx = file_stem_u32(e.name, 4u64)
+        } else if low.ends_with("legacymul.uop") {
+            idx = file_stem_u32(e.name, 13u64)
+            is_uop = true
+        }
+        if idx is .Some(index) {
+            let full = std.path.join(folder, e.name)
+            // prefer UOP over MUL for the same index
+            let existing: i64 = -1i64
+            let i: u64 = 0u64
+            while i < found.len() {
+                if found[i].index == index {
+                    existing = i.to_i64()
+                    break
+                }
+                i += 1u64
+            }
+            if existing < 0i64 {
+                found.push(MapFileInfo { index, path: full, is_uop })
+            } else {
+                let ex = existing.to_u64()
+                if is_uop && !found[ex].is_uop {
+                    found[ex] = MapFileInfo { index, path: full, is_uop }
+                }
+            }
+        }
+    }
+    found.sort_by(|a: MapFileInfo, b: MapFileInfo| -> std.Ordering { a.index.cmp(b.index) })
+    found
+}
+
+pub fn detect_map_size(index: u32, logical_size: u64) -> Option<(u32, u32)> {
+    let tiles = (logical_size / 196u64) * 64u64
+    let own = standard_map_size(index)
+    if own.0 > 0u32 && own.0.to_u64() * own.1.to_u64() == tiles {
+        return .Some(own)
+    }
+    let sizes = [(7168u32, 4096u32), (7168u32, 4096u32), (2304u32, 1600u32), (2560u32, 2048u32), (1448u32, 1448u32), (1280u32, 4096u32)]
+    for s in sizes {
+        if s.0.to_u64() * s.1.to_u64() == tiles {
+            return .Some(s)
+        }
+    }
+    .None
+}
+
+pub fn list_map_candidates(folder: str) -> Vec<MapEntry> needs { std.sys.Fs } {
+    let files = find_map_files(folder)
+    let out: Vec<MapEntry> = []
+    for f in files {
+        let size = standard_map_size(f.index)
+        let data_size: Option<u64> = map_logical_size(f)
+        if data_size is .Some(sz) {
+            if detect_map_size(f.index, sz) is .Some(det) {
+                size = det
+            }
+        }
+        if size.0 == 0u32 || size.1 == 0u32 {
+            continue
+        }
+        let name = if f.index < 6u32 {
+            map_standard_name(f.index)
+        } else {
+            "Map ${f.index}"
+        }
+        out.push(MapEntry { index: f.index, file_index: f.index, width: size.0, height: size.1, name })
+    }
+    out
+}
+
+fn map_logical_size(f: MapFileInfo) -> Option<u64> needs { std.sys.Fs } {
+    if !f.is_uop {
+        let bytes: Option<Vec<u8>> = try { .Some(std.sys.Fs.read(f.path)?) } catch { err => .None }
+        if bytes is .Some(b) {
+            return .Some(b.len())
+        }
+        return .None
+    }
+    let raw: Option<Vec<u8>> = try { .Some(std.sys.Fs.read(f.path)?) } catch { err => .None }
+    if raw is .Some(b) {
+        let regions = parse_uop_regions(b.view_of(), f.index)
+        let total: u64 = 0u64
+        for r in regions {
+            if r.length > 0u64 {
+                total += r.length
+            }
+        }
+        return .Some(total)
+    }
+    .None
+}
+
+fn hash_file_name(s: str) -> u64 {
+    let len: u64 = s.len
+    let base: u32 = len.to_u32().wrapping_add(0xDEADBEEFu32)
+    let eax: u32 = 0u32
+    let ecx: u32 = 0u32
+    let edx: u32 = 0u32
+    let ebx: u32 = base
+    let esi: u32 = base
+    let edi: u32 = base
+    let i: u64 = 0u64
+    while i + 12u64 < len {
+        let b4 = s.byte(i + 4u64).to_u32()
+        let b5 = s.byte(i + 5u64).to_u32()
+        let b6 = s.byte(i + 6u64).to_u32()
+        let b7 = s.byte(i + 7u64).to_u32()
+        let b8 = s.byte(i + 8u64).to_u32()
+        let b9 = s.byte(i + 9u64).to_u32()
+        let b10 = s.byte(i + 10u64).to_u32()
+        let b11 = s.byte(i + 11u64).to_u32()
+        let b0 = s.byte(i).to_u32()
+        let b1 = s.byte(i + 1u64).to_u32()
+        let b2 = s.byte(i + 2u64).to_u32()
+        let b3 = s.byte(i + 3u64).to_u32()
+        edi = ((b7 << 24u32) | (b6 << 16u32) | (b5 << 8u32) | b4).wrapping_add(edi)
+        esi = ((b11 << 24u32) | (b10 << 16u32) | (b9 << 8u32) | b8).wrapping_add(esi)
+        edx = ((b3 << 24u32) | (b2 << 16u32) | (b1 << 8u32) | b0).wrapping_sub(esi)
+        edx = edx.wrapping_add(ebx) ^ (esi >> 28u32) ^ (esi << 4u32)
+        esi = esi.wrapping_add(edi)
+        edi = edi.wrapping_sub(edx) ^ (edx >> 26u32) ^ (edx << 6u32)
+        edx = edx.wrapping_add(esi)
+        esi = esi.wrapping_sub(edi) ^ (edi >> 24u32) ^ (edi << 8u32)
+        edi = edi.wrapping_add(edx)
+        ebx = edx.wrapping_sub(esi) ^ (esi >> 16u32) ^ (esi << 16u32)
+        esi = esi.wrapping_add(edi)
+        edi = edi.wrapping_sub(ebx) ^ (ebx >> 13u32) ^ (ebx << 19u32)
+        ebx = ebx.wrapping_add(esi)
+        esi = esi.wrapping_sub(edi) ^ (edi >> 28u32) ^ (edi << 4u32)
+        edi = edi.wrapping_add(ebx)
+        i += 12u64
+    }
+    let rem: u64 = len - i
+    if rem > 0u64 {
+        // Build the tail the same way the C# switch fall-through does.
+        let t0: u32 = s.byte(i).to_u32()
+        let tb: u32 = 0u32
+        let td: u32 = 0u32
+        let ts: u32 = 0u32
+        if rem >= 1u64 { tb = tb.wrapping_add(t0) }
+        if rem >= 2u64 { tb = tb.wrapping_add(s.byte(i + 1u64).to_u32() << 8u32) }
+        if rem >= 3u64 { tb = tb.wrapping_add(s.byte(i + 2u64).to_u32() << 16u32) }
+        if rem >= 4u64 { tb = tb.wrapping_add(s.byte(i + 3u64).to_u32() << 24u32) }
+        if rem >= 5u64 { td = td.wrapping_add(s.byte(i + 4u64).to_u32()) }
+        if rem >= 6u64 { td = td.wrapping_add(s.byte(i + 5u64).to_u32() << 8u32) }
+        if rem >= 7u64 { td = td.wrapping_add(s.byte(i + 6u64).to_u32() << 16u32) }
+        if rem >= 8u64 { td = td.wrapping_add(s.byte(i + 7u64).to_u32() << 24u32) }
+        if rem >= 9u64 { ts = ts.wrapping_add(s.byte(i + 8u64).to_u32()) }
+        if rem >= 10u64 { ts = ts.wrapping_add(s.byte(i + 9u64).to_u32() << 8u32) }
+        if rem >= 11u64 { ts = ts.wrapping_add(s.byte(i + 10u64).to_u32() << 16u32) }
+        if rem >= 12u64 { ts = ts.wrapping_add(s.byte(i + 11u64).to_u32() << 24u32) }
+        let ebx2 = ebx.wrapping_add(tb)
+        let edi2 = edi.wrapping_add(td)
+        let esi2 = esi.wrapping_add(ts)
+        let s1 = (esi2 ^ edi2).wrapping_sub((edi2 >> 18u32) ^ (edi2 << 14u32))
+        let c1 = (s1 ^ ebx2).wrapping_sub((s1 >> 21u32) ^ (s1 << 11u32))
+        let d1 = (edi2 ^ c1).wrapping_sub((c1 >> 7u32) ^ (c1 << 25u32))
+        s1 = (s1 ^ d1).wrapping_sub((d1 >> 16u32) ^ (d1 << 16u32))
+        let d2 = (s1 ^ c1).wrapping_sub((s1 >> 28u32) ^ (s1 << 4u32))
+        let d3 = (d1 ^ d2).wrapping_sub((d2 >> 18u32) ^ (d2 << 14u32))
+        let a1 = (s1 ^ d3).wrapping_sub((d3 >> 8u32) ^ (d3 << 24u32))
+        let _ = eax
+        let _ = ecx
+        let _ = d2
+        return ((d3.to_u64()) << 32u64) | a1.to_u64()
+    }
+    ((esi.to_u64()) << 32u64) | eax.to_u64()
+}
+
+fn parse_uop_regions(bytes: [u8], index: u32) -> Vec<UopRegion> {
+    let empty: Vec<UopRegion> = []
+    if bytes.len < 28u64 {
+        return empty
+    }
+    if std.bytes.load_u32_le(bytes, 0u64) != 0x50594Du32 {
+        return empty
+    }
+    let mut_next = std.bytes.load_i64_le(bytes, 12u64)
+    let count_i = std.bytes.load_i32_le(bytes, 24u64)
+    if count_i <= 0i32 {
+        return empty
+    }
+    let count: u64 = count_i.to_u64()
+    let mut_regions: Vec<UopRegion> = Vec.with_capacity(count)
+    for _ in 0u64..count {
+        mut_regions.push(UopRegion { offset: 0u64, length: 0u64 })
+    }
+    // Hash table of expected file names uses the lowercased UOP stem.
+    let stem: str = "map${index}legacymul"
+    let mut_hashes: Vec<u64> = Vec.with_capacity(count)
+    for i in 0u64..count {
+        let digits = pad8(i)
+        let file = "build/${stem}/${digits}.dat"
+        mut_hashes.push(hash_file_name(file))
+    }
+    let block_off: i64 = mut_next
+    let blk: u64 = if block_off > 0i64 { block_off.to_u64() } else { 0u64 }
+    let mut_bpos: u64 = blk
+    let mut_guard: u32 = 0u32
+    while mut_bpos > 0u64 && mut_bpos + 12u64 <= bytes.len && mut_guard < 1000000u32 {
+        mut_guard += 1u32
+        let files_count_i = std.bytes.load_u32_le(bytes, mut_bpos)
+        let next_block = std.bytes.load_i64_le(bytes, mut_bpos + 4u64)
+        let files_count: u64 = files_count_i.to_u64()
+        let mut_epos: u64 = mut_bpos + 12u64
+        for _ in 0u64..files_count {
+            if mut_epos + 34u64 > bytes.len {
+                break
+            }
+            let offset = std.bytes.load_i64_le(bytes, mut_epos)
+            let header_len = std.bytes.load_u32_le(bytes, mut_epos + 8u64)
+            let comp_len = std.bytes.load_u32_le(bytes, mut_epos + 12u64)
+            let decomp_len = std.bytes.load_u32_le(bytes, mut_epos + 16u64)
+            let hash = std.bytes.load_u64_le(bytes, mut_epos + 20u64)
+            let flag = std.bytes.load_i16_le(bytes, mut_epos + 32u64)
+            mut_epos += 34u64
+            if offset == 0i64 {
+                continue
+            }
+            let length: u32 = if flag == 1i16 { comp_len } else { decomp_len }
+            // Linear search for the matching hash index.
+            let found_idx: i64 = -1i64
+            for j in 0u64..count {
+                if mut_hashes[j] == hash {
+                    found_idx = j.to_i64()
+                    break
+                }
+            }
+            if found_idx >= 0i64 {
+                let j = found_idx.to_u64()
+                let off: u64 = offset.to_u64() + header_len.to_u64()
+                mut_regions[j] = UopRegion { offset: off, length: length.to_u64() }
+            }
+        }
+        if next_block <= 0i64 {
+            break
+        }
+        mut_bpos = next_block.to_u64()
+    }
+    let _ = mut_next
+    mut_regions
+}
+
+fn pad8(n: u64) -> str {
+    let digits: str = "${n}"
+    let out: str = std.text.with_capacity(8u64)
+    let pad: u64 = if digits.len < 8u64 { 8u64 - digits.len } else { 0u64 }
+    for _ in 0u64..pad {
+        out.push("0")
+    }
+    out.push(digits)
+    out
+}
+
+fn uop_logical_bytes(raw: Vec<u8>, index: u32) -> Vec<u8> {
+    let view: [u8] = raw.view_of()
+    let regions = parse_uop_regions(view, index)
+    let total: u64 = 0u64
+    for r in regions {
+        total += r.length
+    }
+    let out: Vec<u8> = Vec.filled(total, 0u8)
+    let base: u64 = 0u64
+    for r in regions {
+        let n: u64 = r.length
+        let src: u64 = r.offset
+        let k: u64 = 0u64
+        while k < n {
+            if src + k < view.len && base + k < total {
+                out[base + k] = view[src + k]
+            }
+            k += 1u64
+        }
+        base += n
+    }
+    out
+}
+
+fn read_radarcol(path: str) -> Option<Vec<u32>> needs { std.sys.Fs } {
+    let raw: Option<Vec<u8>> = try { .Some(std.sys.Fs.read(path)?) } catch { err => .None }
+    if raw is .None {
+        return .None
+    }
+    let data = raw.unwrap_or([])
+    let view: [u8] = data.view_of()
+    let n: u64 = view.len / 2u64
+    let colors: Vec<u32> = Vec.with_capacity(n)
+    let i: u64 = 0u64
+    while i < n {
+        let pix: u32 = std.bytes.load_u16_le(view, i * 2u64).to_u32()
+        let r: u32 = ((pix >> 10u32) & 31u32) * 255u32 / 31u32
+        let g: u32 = ((pix >> 5u32) & 31u32) * 255u32 / 31u32
+        let b: u32 = (pix & 31u32) * 255u32 / 31u32
+        colors.push((r << 16u32) | (g << 8u32) | b)
+        i += 1u64
+    }
+    .Some(colors)
+}
+
+fn signed_byte(b: u8) -> i32 {
+    if b >= 128u8 {
+        b.to_i32() - 256
+    } else {
+        b.to_i32()
+    }
+}
+
+fn generate_mul_image(
+    index: u32,
+    width: u32,
+    height: u32,
+    map_data: Vec<u8>,
+    staidx: Vec<u8>,
+    statics: Vec<u8>,
+    radar: Vec<u32>,
+    detailed: bool,
+    out_path: str,
+) -> bool needs { std.sys.Fs } {
+    let w: u64 = width.to_u64()
+    let h: u64 = height.to_u64()
+    let total: u64 = w * h
+    let pixels: Vec<u8> = Vec.filled(total * 4u64, 0u8)
+    let zbuf: Vec<i32> = Vec.filled(total, 0i32)
+    let i: u64 = 3u64
+    while i < total * 4u64 {
+        pixels[i] = 255u8
+        i += 4u64
+    }
+    let map_view: [u8] = map_data.view_of()
+    let staidx_view: [u8] = staidx.view_of()
+    let statics_view: [u8] = statics.view_of()
+    let radar_len: u64 = radar.len()
+    let blocks_h: u64 = h >> 3u64
+    let mut_w: u64 = 0u64
+    let blocks_x: u64 = w >> 3u64
+    while mut_w < blocks_x {
+        let mut_h: u64 = 0u64
+        while mut_h < blocks_h {
+            let block_idx: u64 = mut_w * blocks_h + mut_h
+            let off: u64 = block_idx * 196u64 + 4u64
+            if off + 192u64 <= map_view.len {
+                let mut_cell: u64 = 0u64
+                while mut_cell < 64u64 {
+                    let cx: u64 = mut_w * 8u64 + (mut_cell % 8u64)
+                    let cy: u64 = mut_h * 8u64 + (mut_cell / 8u64)
+                    let co: u64 = off + mut_cell * 3u64
+                    let hue: u32 = std.bytes.load_u16_le(map_view, co).to_u32()
+                    let z: i32 = signed_byte(map_view[co + 2u64])
+                    if cx < w && cy < h && hue < radar_len {
+                        let px: u64 = cy * w + cx
+                        let col: u32 = radar[hue]
+                        let di: u64 = px * 4u64
+                        pixels[di] = ((col >> 16u32) & 255u32).to_u8()
+                        pixels[di + 1u64] = ((col >> 8u32) & 255u32).to_u8()
+                        pixels[di + 2u64] = (col & 255u32).to_u8()
+                        zbuf[px] = z
+                    }
+                    mut_cell += 1u64
+                }
+            }
+            // Statics for this block.
+            let sidx_off: u64 = block_idx * 12u64
+            if sidx_off + 12u64 <= staidx_view.len {
+                let start_u = std.bytes.load_u32_le(staidx_view, sidx_off)
+                let len_u = std.bytes.load_u32_le(staidx_view, sidx_off + 4u64)
+                if start_u != 0xFFFFFFFFu32 {
+                    let start: u64 = start_u.to_u64()
+                    let slen: u64 = len_u.to_u64()
+                    let count: u64 = slen / 7u64
+                    let mut_j: u64 = 0u64
+                    while mut_j < count {
+                        let ro: u64 = start + mut_j * 7u64
+                        if ro + 7u64 > statics_view.len {
+                            break
+                        }
+                        let raw_hue: u32 = std.bytes.load_u16_le(statics_view, ro).to_u32()
+                        let shue: u32 = (raw_hue + 0x4000u32) & 0xFFFFu32
+                        let sx: u64 = statics_view[ro + 2u64].to_u64()
+                        let sy: u64 = statics_view[ro + 3u64].to_u64()
+                        let sz: i32 = signed_byte(statics_view[ro + 4u64])
+                        let px: u64 = mut_w * 8u64 + sx
+                        let py: u64 = mut_h * 8u64 + sy
+                        if px < w && py < h && shue < radar_len {
+                            let pidx: u64 = py * w + px
+                            if sz >= zbuf[pidx] {
+                                let col: u32 = radar[shue]
+                                let r: u32 = ((col >> 16u32) & 255u32) * 255u32 / 255u32
+                                let g: u32 = ((col >> 8u32) & 255u32) * 255u32 / 255u32
+                                let b: u32 = (col & 255u32) * 255u32 / 255u32
+                                // C# checks p0/p1/p2 > 15 on the 8-bit expanded channels.
+                                if r > 15u32 || g > 15u32 || b > 15u32 {
+                                    let di: u64 = pidx * 4u64
+                                    pixels[di] = r.to_u8()
+                                    pixels[di + 1u64] = g.to_u8()
+                                    pixels[di + 2u64] = b.to_u8()
+                                    zbuf[pidx] = sz
+                                }
+                            }
+                        }
+                        mut_j += 1u64
+                    }
+                }
+            }
+            mut_h += 1u64
+        }
+        mut_w += 1u64
+    }
+
+    if detailed {
+        let yy: u64 = 1u64
+        while yy + 1u64 < h {
+            let xx: u64 = 1u64
+            while xx + 1u64 < w {
+                let z: i32 = zbuf[yy * w + xx]
+                let ss: i32 = zbuf[(yy + 1u64) * w + (xx - 1u64)]
+                let di: u64 = ((yy + 1u64) * w + (xx + 1u64)) * 4u64
+                if z < ss {
+                    pixels[di] = ((pixels[di].to_u32() * 80u32) / 100u32).to_u8()
+                    pixels[di + 1u64] = ((pixels[di + 1u64].to_u32() * 80u32) / 100u32).to_u8()
+                    pixels[di + 2u64] = ((pixels[di + 2u64].to_u32() * 80u32) / 100u32).to_u8()
+                } else if z > ss {
+                    let r0: u32 = (pixels[di].to_u32() * 100u32) / 80u32
+                    let g0: u32 = (pixels[di + 1u64].to_u32() * 100u32) / 80u32
+                    let b0: u32 = (pixels[di + 2u64].to_u32() * 100u32) / 80u32
+                    pixels[di] = if r0 > 255u32 { 255u8 } else { r0.to_u8() }
+                    pixels[di + 1u64] = if g0 > 255u32 { 255u8 } else { g0.to_u8() }
+                    pixels[di + 2u64] = if b0 > 255u32 { 255u8 } else { b0.to_u8() }
+                }
+                xx += 1u64
+            }
+            yy += 1u64
+        }
+    }
+
+    let png_opt = encode_png_rgba(width, height, move pixels)
+    if png_opt is .Some(png) {
+        try {
+            std.sys.Fs.write_atomic(out_path, png.view_of())?
+            return true
+        } catch { err => return false }
+    }
+    let _ = index
+    false
+}
+
+fn load_map_data_bytes(path: str, index: u32, is_uop: bool) -> Option<Vec<u8>> needs { std.sys.Fs } {
+    let raw: Option<Vec<u8>> = try { .Some(std.sys.Fs.read(path)?) } catch { err => .None }
+    if raw is .None {
+        return .None
+    }
+    let bytes = raw.unwrap_or([])
+    if is_uop {
+        .Some(uop_logical_bytes(bytes, index))
+    } else {
+        .Some(bytes)
+    }
+}
+
+pub struct GenOutcome {
+    ok: bool = false
+    logs: Vec<str> = []
+}
+
+pub fn generate_maps(maps: Vec<MapEntry>, uo_folder: str, out_dir: str) -> GenOutcome needs { std.sys.Fs } {
+    let result = GenOutcome { ok: true, logs: [] }
+    if maps.len() == 0u64 {
+        result.ok = false
+        result.logs.push("No maps to generate.")
+        return result
+    }
+    let radar_path = std.path.join(uo_folder, "radarcol.mul")
+    let radar_opt = read_radarcol(radar_path)
+    if radar_opt is .None {
+        result.ok = false
+        result.logs.push("'radarcol.mul' not found.")
+        return result
+    }
+    let radar = radar_opt.unwrap_or([])
+    try { std.sys.Fs.make_dir_all(out_dir)? } catch { err => () }
+
+    for map in maps {
+        let uop_path: str = std.path.join(uo_folder, "map${map.index}LegacyMUL.uop")
+        let mul_path: str = std.path.join(uo_folder, "map${map.index}.mul")
+        let has_uop: bool = try { std.sys.Fs.exists(uop_path)? } catch { err => false }
+        let has_mul: bool = try { std.sys.Fs.exists(mul_path)? } catch { err => false }
+        if !has_uop && !has_mul {
+            result.ok = false
+            result.logs.push("No map data found (${uop_path} / ${mul_path}).")
+            continue
+        }
+        let staidx_path: str = std.path.join(uo_folder, "staidx${map.index}.mul")
+        let statics_path: str = std.path.join(uo_folder, "statics${map.index}.mul")
+        let staidx_opt: Option<Vec<u8>> = try { .Some(std.sys.Fs.read(staidx_path)?) } catch { err => .None }
+        let statics_opt: Option<Vec<u8>> = try { .Some(std.sys.Fs.read(statics_path)?) } catch { err => .None }
+        if staidx_opt is .None || statics_opt is .None {
+            result.ok = false
+            result.logs.push("Missing staidx/statics for map ${map.index}.")
+            continue
+        }
+        let map_bytes_opt = if has_uop {
+            load_map_data_bytes(uop_path, map.index, true)
+        } else {
+            load_map_data_bytes(mul_path, map.index, false)
+        }
+        if map_bytes_opt is .None {
+            result.ok = false
+            result.logs.push("Unable to read map data for map ${map.index}.")
+            continue
+        }
+        let staidx = staidx_opt.unwrap_or([])
+        let statics = statics_opt.unwrap_or([])
+        let map_bytes = map_bytes_opt.unwrap_or([])
+        let detailed_path: str = std.path.join(out_dir, "2Dmap${map.index}.png")
+        let flat_path: str = std.path.join(out_dir, "map${map.index}.png")
+        let ok_d = generate_mul_image(map.index, map.width, map.height, map_bytes, staidx, statics, radar, true, detailed_path)
+        // Need a fresh copy of map data for the second render; regenerate from disk (or clone).
+        let map_bytes2_opt = if has_uop {
+            load_map_data_bytes(uop_path, map.index, true)
+        } else {
+            load_map_data_bytes(mul_path, map.index, false)
+        }
+        let map_bytes2 = map_bytes2_opt.unwrap_or([])
+        let staidx2_opt: Option<Vec<u8>> = try { .Some(std.sys.Fs.read(staidx_path)?) } catch { err => .None }
+        let statics2_opt: Option<Vec<u8>> = try { .Some(std.sys.Fs.read(statics_path)?) } catch { err => .None }
+        let ok_f = generate_mul_image(map.index, map.width, map.height, map_bytes2, staidx2_opt.unwrap_or([]), statics2_opt.unwrap_or([]), radar.clone(), false, flat_path)
+        if ok_d && ok_f {
+            result.logs.push("Saved ${map.name} (${map.width}x${map.height}).")
+        } else {
+            result.ok = false
+            result.logs.push("Map generation failed for ${map.name}.")
+        }
+    }
+    result
+}
+
+test "maps manifest parse and write roundtrip" {
+    let doc = "<?xml version=\"1.0\"?>\n<maps>\n\t<Felucca index=\"0\" fileindex=\"0\" width=\"7168\" height=\"4096\" />\n\t<Trammel index=\"1\" fileindex=\"1\" width=\"7168\" height=\"4096\" />\n</maps>"
+    let maps = parse_maps_xml(doc)
+    assert maps.len() == 2u64
+    assert maps[0].name == "Felucca" && maps[0].index == 0u32 && maps[0].width == 7168u32 && maps[0].height == 4096u32
+    assert maps[1].name == "Trammel" && maps[1].index == 1u32
+    let text = maps_xml_text(maps)
+    let again = parse_maps_xml(text)
+    assert again.len() == 2u64 && again[1].name == "Trammel" && again[1].file_index == 1u32
+}
+
+test "decode map bytes leaves PNG untouched" {
+    let raw: Vec<u8> = [0x89u8, 0x50u8, 0x4Eu8, 0x47u8, 1u8, 2u8]
+    let out = decode_map_bytes(raw)
+    assert out.len() == 6u64 && out[0u64] == 0x89u8 && out[4u64] == 1u8
+}

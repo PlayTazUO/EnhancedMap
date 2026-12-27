@@ -1,0 +1,736 @@
+/// CPU viewport renderer for the map canvas: transforms and samples the active map image, then
+/// overlays buildings, houses, guardlines, pins, signals, deaths and users as pixels.
+namespace em
+
+fn clamp_i32(v: i32, lo: i32, hi: i32) -> i32 {
+    if v < lo { lo } else if v > hi { hi } else { v }
+}
+
+fn put_rgb(mut out: Vec<u8>, w: u32, h: u32, x: i32, y: i32, r: u8, g: u8, b: u8) {
+    if x < 0 || y < 0 || x >= w.to_i32() || y >= h.to_i32() {
+        return
+    }
+    let idx: u64 = (y.to_u64() * w.to_u64() + x.to_u64()) * 4u64
+    out[idx] = r
+    out[idx + 1u64] = g
+    out[idx + 2u64] = b
+    out[idx + 3u64] = 255u8
+}
+
+fn blend_rgba(mut out: Vec<u8>, w: u32, h: u32, x: i32, y: i32, r: u8, g: u8, b: u8, a: u8) {
+    if a == 0u8 || x < 0 || y < 0 || x >= w.to_i32() || y >= h.to_i32() {
+        return
+    }
+    let idx: u64 = (y.to_u64() * w.to_u64() + x.to_u64()) * 4u64
+    if a == 255u8 {
+        out[idx] = r
+        out[idx + 1u64] = g
+        out[idx + 2u64] = b
+        out[idx + 3u64] = 255u8
+        return
+    }
+    let au: u32 = a.to_u32()
+    let ia: u32 = 255u32 - au
+    let dr: u32 = out[idx].to_u32()
+    let dg: u32 = out[idx + 1u64].to_u32()
+    let db: u32 = out[idx + 2u64].to_u32()
+    out[idx] = ((r.to_u32() * au + dr * ia) / 255u32).to_u8()
+    out[idx + 1u64] = ((g.to_u32() * au + dg * ia) / 255u32).to_u8()
+    out[idx + 2u64] = ((b.to_u32() * au + db * ia) / 255u32).to_u8()
+    out[idx + 3u64] = 255u8
+}
+
+fn draw_fill_rect(mut out: Vec<u8>, w: u32, h: u32, x0: i32, y0: i32, x1: i32, y1: i32, r: u8, g: u8, b: u8, a: u8) {
+    let lo_x: i32 = if x0 < x1 { x0 } else { x1 }
+    let hi_x: i32 = if x0 < x1 { x1 } else { x0 }
+    let lo_y: i32 = if y0 < y1 { y0 } else { y1 }
+    let hi_y: i32 = if y0 < y1 { y1 } else { y0 }
+    let yy: i32 = lo_y
+    while yy <= hi_y {
+        let xx: i32 = lo_x
+        while xx <= hi_x {
+            blend_rgba(mut out, w, h, xx, yy, r, g, b, a)
+            xx += 1i32
+        }
+        yy += 1i32
+    }
+}
+
+fn draw_rect_outline(mut out: Vec<u8>, w: u32, h: u32, x0: i32, y0: i32, x1: i32, y1: i32, r: u8, g: u8, b: u8) {
+    let lo_x: i32 = if x0 < x1 { x0 } else { x1 }
+    let hi_x: i32 = if x0 < x1 { x1 } else { x0 }
+    let lo_y: i32 = if y0 < y1 { y0 } else { y1 }
+    let hi_y: i32 = if y0 < y1 { y1 } else { y0 }
+    let xx: i32 = lo_x
+    while xx <= hi_x {
+        blend_rgba(mut out, w, h, xx, lo_y, r, g, b, 255u8)
+        blend_rgba(mut out, w, h, xx, hi_y, r, g, b, 255u8)
+        xx += 1i32
+    }
+    let yy: i32 = lo_y
+    while yy <= hi_y {
+        blend_rgba(mut out, w, h, lo_x, yy, r, g, b, 255u8)
+        blend_rgba(mut out, w, h, hi_x, yy, r, g, b, 255u8)
+        yy += 1i32
+    }
+}
+
+fn draw_line(mut out: Vec<u8>, w: u32, h: u32, x0: i32, y0: i32, x1: i32, y1: i32, r: u8, g: u8, b: u8, dotted: bool) {
+    let dx: i32 = if x1 >= x0 { x1 - x0 } else { x0 - x1 }
+    let dy: i32 = if y1 >= y0 { y1 - y0 } else { y0 - y1 }
+    let sx: i32 = if x0 < x1 { 1i32 } else { -1i32 }
+    let sy: i32 = if y0 < y1 { 1i32 } else { -1i32 }
+    let err: i32 = dx - dy
+    let x: i32 = x0
+    let y: i32 = y0
+    let step: i32 = 0i32
+    while true {
+        if !dotted || (step / 4i32) % 3i32 != 2i32 {
+            put_rgb(mut out, w, h, x, y, r, g, b)
+        }
+        if x == x1 && y == y1 {
+            break
+        }
+        let e2: i32 = err * 2i32
+        if e2 > -dy {
+            err -= dy
+            x += sx
+        }
+        if e2 < dx {
+            err += dx
+            y += sy
+        }
+        step += 1i32
+    }
+}
+
+fn angle_cos_sin(angle: f32) -> (f32, f32) {
+    let rad: f32 = angle * 3.14159265 / 180.0
+    (std.f32.cos(rad), std.f32.sin(rad))
+}
+
+pub fn world_to_screen(a: App, wx: f32, wy: f32, w: f32, h: f32) -> (f32, f32) {
+    let (c, s) = angle_cos_sin(a.view.angle)
+    let z: f32 = a.zoom()
+    let dx: f32 = (wx - a.view.x) * z
+    let dy: f32 = (wy - a.view.y) * z
+    (w * 0.5 + c * dx - s * dy, h * 0.5 + s * dx + c * dy)
+}
+
+fn draw_icon(mut out: Vec<u8>, w: u32, h: u32, cx: i32, cy: i32, icon: Vec<u8>, iw: u32, ih: u32) {
+    if iw == 0u32 || ih == 0u32 {
+        return
+    }
+    let iv: [u8] = icon.view_of()
+    let ox: i32 = cx - (iw / 2u32).to_i32()
+    let oy: i32 = cy - (ih / 2u32).to_i32()
+    let yy: u32 = 0u32
+    while yy < ih {
+        let xx: u32 = 0u32
+        while xx < iw {
+            let si: u64 = (yy.to_u64() * iw.to_u64() + xx.to_u64()) * 4u64
+            if si + 3u64 < iv.len {
+                let sa: u8 = iv[si + 3u64]
+                if sa > 0u8 {
+                    blend_rgba(mut out, w, h, ox + xx.to_i32(), oy + yy.to_i32(), iv[si], iv[si + 1u64], iv[si + 2u64], sa)
+                }
+            }
+            xx += 1u32
+        }
+        yy += 1u32
+    }
+}
+
+fn marker_visible(a: App, map: u32) -> bool {
+    map == a.facet || (map == 7u32 && (a.facet == 0u32 || a.facet == 1u32))
+}
+
+fn render_map_layer(a: App, mut out: Vec<u8>, w: u32, h: u32) {
+    let wf: f32 = w.to_f32()
+    let hf: f32 = h.to_f32()
+    let z: f32 = a.zoom()
+    let iz: f32 = 1.0 / z
+    let (c, s) = angle_cos_sin(a.view.angle)
+    let map_entry = a.current_map()
+    if map_entry is .None {
+        let i: u64 = 0u64
+        let total: u64 = w.to_u64() * h.to_u64()
+        while i < total {
+            let oi: u64 = i * 4u64
+            out[oi] = 0u8
+            out[oi + 1u64] = 0u8
+            out[oi + 2u64] = 0u8
+            out[oi + 3u64] = 255u8
+            i += 1u64
+        }
+        return
+    }
+    let me = map_entry.unwrap_or(MapEntry {})
+    let mw: f32 = me.width.to_f32()
+    let mh: f32 = me.height.to_f32()
+    let have_pixels: bool = a.map_loaded && a.map_pix_w > 0u32 && a.map_pix_h > 0u32 && mw > 0.0 && mh > 0.0
+    let pw: f32 = a.map_pix_w.to_f32()
+    let ph: f32 = a.map_pix_h.to_f32()
+    let sx_scale: f32 = if mw > 0.0 { pw / mw } else { 1.0 }
+    let sy_scale: f32 = if mh > 0.0 { ph / mh } else { 1.0 }
+    let pixels: [u8] = a.map_pixels.view_of()
+    let pw_i: i32 = a.map_pix_w.to_i32()
+    let ph_i: i32 = a.map_pix_h.to_i32()
+    // Starting world coordinate at screen (0, 0).
+    let dx0: f32 = -wf * 0.5
+    let dy: f32 = 0.0 - hf * 0.5
+    let start_x: f32 = a.view.x + (c * dx0 + s * dy) * iz
+    let start_y: f32 = a.view.y + (-s * dx0 + c * dy) * iz
+    let step_x: f32 = c * iz
+    let step_y: f32 = -s * iz
+    let mut_y: u32 = 0u32
+    while mut_y < h {
+        let dyi: f32 = mut_y.to_f32() - hf * 0.5
+        let row_start_x: f32 = a.view.x + (c * dx0 + s * dyi) * iz
+        let row_start_y: f32 = a.view.y + (-s * dx0 + c * dyi) * iz
+        let wx: f32 = row_start_x
+        let wy: f32 = row_start_y
+        let mut_x: u32 = 0u32
+        while mut_x < w {
+            let oi: u64 = (mut_y.to_u64() * w.to_u64() + mut_x.to_u64()) * 4u64
+            if have_pixels && wx >= 0.0 && wy >= 0.0 && wx < mw && wy < mh {
+                let pxi: i32 = (wx * sx_scale).to_i32()
+                let pyi: i32 = (wy * sy_scale).to_i32()
+                if pxi >= 0 && pyi >= 0 && pxi < pw_i && pyi < ph_i {
+                    let mi: u64 = (pyi.to_u64() * a.map_pix_w.to_u64() + pxi.to_u64()) * 4u64
+                    if mi + 3u64 < pixels.len {
+                        out[oi] = pixels[mi]
+                        out[oi + 1u64] = pixels[mi + 1u64]
+                        out[oi + 2u64] = pixels[mi + 2u64]
+                        out[oi + 3u64] = 255u8
+                    } else {
+                        out[oi] = 0u8
+                        out[oi + 1u64] = 0u8
+                        out[oi + 2u64] = 0u8
+                        out[oi + 3u64] = 255u8
+                    }
+                } else {
+                    out[oi] = 0u8
+                    out[oi + 1u64] = 0u8
+                    out[oi + 2u64] = 0u8
+                    out[oi + 3u64] = 255u8
+                }
+            } else {
+                out[oi] = 0u8
+                out[oi + 1u64] = 0u8
+                out[oi + 2u64] = 0u8
+                out[oi + 3u64] = 255u8
+            }
+            wx += step_x
+            wy += step_y
+            mut_x += 1u32
+        }
+        mut_y += 1u32
+    }
+    let _ = start_x
+    let _ = start_y
+}
+
+fn fill_quad(mut out: Vec<u8>, w: u32, h: u32, ax: f32, ay: f32, bx: f32, by: f32, cx: f32, cy: f32, dx: f32, dy: f32, r: u8, g: u8, b: u8, a: u8) {
+    let xs: [f32; 4] = [ax, bx, cx, dx]
+    let ys: [f32; 4] = [ay, by, cy, dy]
+    let mut_min_y: f32 = ay
+    let mut_max_y: f32 = ay
+    let mut_min_x: f32 = ax
+    let mut_max_x: f32 = ax
+    for i in 1u64..4u64 {
+        if ys[i] < mut_min_y { mut_min_y = ys[i] }
+        if ys[i] > mut_max_y { mut_max_y = ys[i] }
+        if xs[i] < mut_min_x { mut_min_x = xs[i] }
+        if xs[i] > mut_max_x { mut_max_x = xs[i] }
+    }
+    let y_start: i32 = std.f32.floor(mut_min_y).to_i32()
+    let y_end: i32 = std.f32.ceil(mut_max_y).to_i32()
+    let h_max: i32 = h.to_i32() - 1i32
+    let y0: i32 = if y_start < 0 { 0i32 } else { y_start }
+    let y1: i32 = if y_end > h_max { h_max } else { y_end }
+    let mut_y: i32 = y0
+    while mut_y <= y1 {
+        let yf: f32 = mut_y.to_f32() + 0.5
+        let found = false
+        let min_x: f32 = 0.0
+        let max_x: f32 = 0.0
+        let e: u64 = 0u64
+        while e < 4u64 {
+            let j: u64 = (e + 1u64) % 4u64
+            let x1: f32 = xs[e]
+            let y1e: f32 = ys[e]
+            let x2: f32 = xs[j]
+            let y2e: f32 = ys[j]
+            let crosses: bool = (y1e <= yf && yf < y2e) || (y2e <= yf && yf < y1e)
+            if crosses {
+                let x_at: f32 = x1 + (yf - y1e) * (x2 - x1) / (y2e - y1e)
+                if !found {
+                    min_x = x_at
+                    max_x = x_at
+                    found = true
+                } else {
+                    if x_at < min_x { min_x = x_at }
+                    if x_at > max_x { max_x = x_at }
+                }
+            }
+            e += 1u64
+        }
+        if found {
+            let sx: i32 = std.f32.ceil(min_x - 0.5).to_i32()
+            let ex: i32 = std.f32.floor(max_x - 0.5).to_i32()
+            let x0: i32 = if sx < 0 { 0i32 } else { sx }
+            let x1i: i32 = if ex > w.to_i32() - 1i32 { w.to_i32() - 1i32 } else { ex }
+            let mut_x: i32 = x0
+            while mut_x <= x1i {
+                blend_rgba(mut out, w, h, mut_x, mut_y, r, g, b, a)
+                mut_x += 1i32
+            }
+        }
+        mut_y += 1i32
+    }
+    let _ = mut_min_x
+    let _ = mut_max_x
+}
+
+fn outline_quad(mut out: Vec<u8>, w: u32, h: u32, ax: f32, ay: f32, bx: f32, by: f32, cx: f32, cy: f32, dx: f32, dy: f32, r: u8, g: u8, b: u8) {
+    let p0x: i32 = ax.to_i32()
+    let p0y: i32 = ay.to_i32()
+    let p1x: i32 = bx.to_i32()
+    let p1y: i32 = by.to_i32()
+    let p2x: i32 = cx.to_i32()
+    let p2y: i32 = cy.to_i32()
+    let p3x: i32 = dx.to_i32()
+    let p3y: i32 = dy.to_i32()
+    draw_line(mut out, w, h, p0x, p0y, p1x, p1y, r, g, b, false)
+    draw_line(mut out, w, h, p1x, p1y, p2x, p2y, r, g, b, false)
+    draw_line(mut out, w, h, p2x, p2y, p3x, p3y, r, g, b, false)
+    draw_line(mut out, w, h, p3x, p3y, p0x, p0y, r, g, b, false)
+}
+
+fn render_houses(a: App, mut out: Vec<u8>, w: u32, h: u32) {
+    if !a.settings.showhouses {
+        return
+    }
+    let wf: f32 = w.to_f32()
+    let hf: f32 = h.to_f32()
+    let z: f32 = a.zoom()
+    let delta: f32 = (if w > h { wf } else { hf }) * 2.0
+    let limit: f32 = delta / z
+    for house in a.houses {
+        if house.map != a.facet {
+            continue
+        }
+        let dx: f32 = std.f32.abs(house.x.to_f32() - a.view.x)
+        let dy: f32 = std.f32.abs(house.y.to_f32() - a.view.y)
+        let dist: f32 = if dx > dy { dx } else { dy }
+        if dist >= limit {
+            continue
+        }
+        let wx0: f32 = house.x.to_f32()
+        let wy0: f32 = house.y.to_f32()
+        let wx1: f32 = (house.x.to_i64() + house.w.to_i64()).to_f32()
+        let wy1: f32 = (house.y.to_i64() + house.h.to_i64()).to_f32()
+        let (ax, ay) = world_to_screen(a, wx0, wy0, wf, hf)
+        let (bx, by) = world_to_screen(a, wx1, wy0, wf, hf)
+        let (cx, cy) = world_to_screen(a, wx1, wy1, wf, hf)
+        let (dx, dy) = world_to_screen(a, wx0, wy1, wf, hf)
+        let mw_x: f32 = a.view.mouse_x.to_f32()
+        let mw_y: f32 = a.view.mouse_y.to_f32()
+        let hovered: bool = a.view.inside
+            && mw_x >= wx0 && mw_x <= wx1
+            && mw_y >= wy0 && mw_y <= wy1
+        fill_quad(mut out, w, h, ax, ay, bx, by, cx, cy, dx, dy, 128u8, 128u8, 128u8, 128u8)
+        if hovered {
+            outline_quad(mut out, w, h, ax, ay, bx, by, cx, cy, dx, dy, 255u8, 255u8, 0u8)
+        } else {
+            outline_quad(mut out, w, h, ax, ay, bx, by, cx, cy, dx, dy, 0u8, 0u8, 0u8)
+        }
+    }
+}
+
+fn render_guardlines(a: App, mut out: Vec<u8>, w: u32, h: u32) {
+    if !a.settings.showguardlines {
+        return
+    }
+    let wf: f32 = w.to_f32()
+    let hf: f32 = h.to_f32()
+    let z: f32 = a.zoom()
+    let delta: f32 = (if w > h { wf } else { hf }) * 2.0
+    let limit: f32 = delta / z
+    for g in a.guardlines {
+        if !marker_visible(a, g.map) {
+            continue
+        }
+        let dx: f32 = std.f32.abs(g.x.to_f32() - a.view.x)
+        let dy: f32 = std.f32.abs(g.y.to_f32() - a.view.y)
+        let dist: f32 = if dx > dy { dx } else { dy }
+        if dist >= limit {
+            continue
+        }
+        let wx0: f32 = g.x.to_f32()
+        let wy0: f32 = g.y.to_f32()
+        let wx1: f32 = (g.x.to_i64() + g.w.to_i64()).to_f32()
+        let wy1: f32 = (g.y.to_i64() + g.h.to_i64()).to_f32()
+        let (ax, ay) = world_to_screen(a, wx0, wy0, wf, hf)
+        let (bx, by) = world_to_screen(a, wx1, wy0, wf, hf)
+        let (cx, cy) = world_to_screen(a, wx1, wy1, wf, hf)
+        let (dx, dy) = world_to_screen(a, wx0, wy1, wf, hf)
+        outline_quad(mut out, w, h, ax, ay, bx, by, cx, cy, dx, dy, 0u8, 220u8, 0u8)
+    }
+}
+
+fn render_buildings(a: App, mut out: Vec<u8>, w: u32, h: u32) {
+    let wf: f32 = w.to_f32()
+    let hf: f32 = h.to_f32()
+    let z: f32 = a.zoom()
+    for set in a.build_sets {
+        if !set.enabled {
+            continue
+        }
+        if set.smart && z < 1.0 && a.settings.hidelessimportantplaces {
+            continue
+        }
+        for entry in set.entries {
+            if !entry.enabled || !marker_visible(a, entry.map) {
+                continue
+            }
+            let (sxf, syf) = world_to_screen(a, entry.x.to_f32(), entry.y.to_f32(), wf, hf)
+            let sx: i32 = sxf.to_i32()
+            let sy: i32 = syf.to_i32()
+            if set.icon_w > 0u32 && set.icon_h > 0u32 {
+                let half_w: i32 = (set.icon_w / 2u32).to_i32()
+                let half_h: i32 = (set.icon_h / 2u32).to_i32()
+                if sx + half_w >= 0 && sx - half_w < w.to_i32() && sy + half_h >= 0 && sy - half_h < h.to_i32() {
+                    draw_icon(mut out, w, h, sx, sy, set.icon_rgba.clone(), set.icon_w, set.icon_h)
+                }
+            } else {
+                draw_fill_rect(mut out, w, h, sx - 2i32, sy - 2i32, sx + 2i32, sy + 2i32, 0u8, 220u8, 255u8, 255u8)
+            }
+        }
+    }
+}
+
+fn render_pins_signals_deaths(a: App, mut out: Vec<u8>, w: u32, h: u32, now_ms: u64) {
+    let wf: f32 = w.to_f32()
+    let hf: f32 = h.to_f32()
+    let z: f32 = a.zoom()
+    let cx: i32 = (w / 2u32).to_i32()
+    let cy: i32 = (h / 2u32).to_i32()
+    // Pins and shared labels.
+    for pin in a.pins {
+        if pin.map != a.facet {
+            continue
+        }
+        let (sxf, syf) = world_to_screen(a, pin.x.to_f32(), pin.y.to_f32(), wf, hf)
+        let sx: i32 = sxf.to_i32()
+        let sy: i32 = syf.to_i32()
+        if pin.shared {
+            // Shared labels use a bright green diamond/marker so they stand out.
+            draw_fill_rect(mut out, w, h, sx - 3i32, sy - 3i32, sx + 3i32, sy + 3i32, 0u8, 255u8, 120u8, 255u8)
+            draw_rect_outline(mut out, w, h, sx - 3i32, sy - 3i32, sx + 3i32, sy + 3i32, 0u8, 40u8, 0u8)
+        } else {
+            draw_line(mut out, w, h, sx, sy, cx, cy, 255u8, 255u8, 255u8, true)
+            // 12x18 pin icon, simple red head and white point.
+            draw_fill_rect(mut out, w, h, sx - 5i32, sy - 17i32, sx + 5i32, sy - 8i32, 230u8, 40u8, 40u8, 255u8)
+            draw_rect_outline(mut out, w, h, sx - 5i32, sy - 17i32, sx + 5i32, sy - 8i32, 0u8, 0u8, 0u8)
+            draw_fill_rect(mut out, w, h, sx - 1i32, sy - 8i32, sx + 1i32, sy, 255u8, 255u8, 255u8, 255u8)
+        }
+    }
+    // Signals: expanding cyan rings for 2 seconds.
+    for sig in a.signals {
+        if sig.map != a.facet {
+            continue
+        }
+        if now_ms < sig.started_ms {
+            continue
+        }
+        let elapsed: u64 = now_ms - sig.started_ms
+        if elapsed > 2000u64 {
+            continue
+        }
+        let (sxf, syf) = world_to_screen(a, sig.x.to_f32(), sig.y.to_f32(), wf, hf)
+        let sx: i32 = sxf.to_i32()
+        let sy: i32 = syf.to_i32()
+        let progress: f32 = elapsed.to_f32() / 2000.0
+        let radius: i32 = (progress * 50.0).to_i32()
+        // Draw ring as 4 arcs would be; draw circle via midpoint iteration.
+        let steps: i32 = 32i32
+        let mut_k: i32 = 0i32
+        let prev_x: i32 = sx + radius
+        let prev_y: i32 = sy
+        while mut_k <= steps {
+            let ang: f32 = mut_k.to_f32() * 6.2831853 / steps.to_f32()
+            let px: i32 = sx + (std.f32.cos(ang) * radius.to_f32()).to_i32()
+            let py: i32 = sy + (std.f32.sin(ang) * radius.to_f32()).to_i32()
+            if mut_k > 0 {
+                draw_line(mut out, w, h, prev_x, prev_y, px, py, 0u8, 255u8, 255u8, false)
+            }
+            prev_x = px
+            prev_y = py
+            mut_k += 1i32
+        }
+    }
+    // Death tombstones.
+    for d in a.deaths {
+        if d.map != a.facet || now_ms > d.expires_ms {
+            continue
+        }
+        let (sxf, syf) = world_to_screen(a, d.x.to_f32(), d.y.to_f32(), wf, hf)
+        let sx: i32 = sxf.to_i32()
+        let sy: i32 = syf.to_i32()
+        draw_fill_rect(mut out, w, h, sx - 10i32, sy - 10i32, sx + 10i32, sy + 10i32, 120u8, 120u8, 120u8, 255u8)
+        draw_rect_outline(mut out, w, h, sx - 10i32, sy - 10i32, sx + 10i32, sy + 10i32, 30u8, 30u8, 30u8)
+        draw_fill_rect(mut out, w, h, sx - 2i32, sy - 6i32, sx + 2i32, sy + 4i32, 60u8, 60u8, 60u8, 255u8)
+        draw_fill_rect(mut out, w, h, sx - 5i32, sy - 3i32, sx + 5i32, sy, 60u8, 60u8, 60u8, 255u8)
+    }
+    let _ = z
+}
+
+fn draw_bars(mut out: Vec<u8>, w: u32, h: u32, x: i32, y: i32, pct: u32, r: u8, g: u8, b: u8) {
+    let bar_w: i32 = 35i32
+    draw_fill_rect(mut out, w, h, x - 1i32, y - 1i32, x + bar_w, y + 2i32, 0u8, 0u8, 0u8, 255u8)
+    let fill_w: i32 = (bar_w * pct.to_i32()) / 100i32
+    if fill_w > 0 {
+        draw_fill_rect(mut out, w, h, x, y, x + fill_w - 1i32, y + 1i32, r, g, b, 255u8)
+    }
+}
+
+fn render_users(a: App, mut out: Vec<u8>, w: u32, h: u32, now_ms: u64) {
+    let wf: f32 = w.to_f32()
+    let hf: f32 = h.to_f32()
+    for u in a.users {
+        if !u.has_pos {
+            continue
+        }
+        if u.map != a.facet && a.settings.dontrenderusersindifferentfacets {
+            continue
+        }
+        if now_ms > u.last_seen_ms + 60000u64 && !u.name.is_empty() {
+            // Kept in the model by the outer loop; skip expired markers here.
+            continue
+        }
+        let (sxf, syf) = world_to_screen(a, u.x.to_f32(), u.y.to_f32(), wf, hf)
+        let sx: i32 = sxf.to_i32()
+        let sy: i32 = syf.to_i32()
+        if sx < -50 || sy < -50 || sx > w.to_i32() + 50 || sy > h.to_i32() + 50 {
+            continue
+        }
+        let same_map: bool = u.map == a.facet
+        let r: u8 = 169u8
+        let g: u8 = 169u8
+        let b: u8 = 169u8
+        if same_map {
+            r = 255u8
+            g = 0u8
+            b = 0u8
+        }
+        let hp_r: u8 = 169u8
+        let hp_g: u8 = 169u8
+        let hp_b: u8 = 169u8
+        if same_map && u.paralyzed {
+            hp_r = 240u8
+            hp_g = 248u8
+            hp_b = 255u8
+        } else if same_map && u.yellow_hits {
+            hp_r = 255u8
+            hp_g = 255u8
+            hp_b = 0u8
+        } else if same_map && u.poisoned {
+            hp_r = 50u8
+            hp_g = 205u8
+            hp_b = 50u8
+        } else if same_map {
+            hp_r = 255u8
+            hp_g = 0u8
+            hp_b = 0u8
+        }
+        // Highlight / panic backing.
+        if u.panic {
+            let blink: bool = ((now_ms / 1000u64) % 2u64) == 0u64
+            if blink {
+                draw_fill_rect(mut out, w, h, sx - 6i32, sy - 6i32, sx + 26i32, sy + 6i32, 255u8, 0u8, 0u8, 128u8)
+            }
+        } else if u.highlighted {
+            draw_fill_rect(mut out, w, h, sx - 6i32, sy - 6i32, sx + 26i32, sy + 6i32, 255u8, 255u8, 180u8, 110u8)
+        }
+        // 2x2 marker with a dark border for visibility.
+        draw_fill_rect(mut out, w, h, sx - 2i32, sy - 2i32, sx + 2i32, sy + 2i32, 0u8, 0u8, 0u8, 255u8)
+        draw_fill_rect(mut out, w, h, sx - 1i32, sy - 1i32, sx + 1i32, sy + 1i32, r, g, b, 255u8)
+        let by: i32 = sy + 4i32
+        if a.settings.showhits {
+            let pct: u32 = if u.maxhp == 0u32 { if u.hp == 0u32 { 0u32 } else { 100u32 } } else { (u.hp * 100u32) / u.maxhp }
+            draw_bars(mut out, w, h, sx + 4i32, by, if pct > 100u32 { 100u32 } else { pct }, hp_r, hp_g, hp_b)
+            by += 5i32
+        }
+        if a.settings.showstamina {
+            let pct: u32 = if u.maxstam == 0u32 { if u.stam == 0u32 { 0u32 } else { 100u32 } } else { (u.stam * 100u32) / u.maxstam }
+            draw_bars(mut out, w, h, sx + 4i32, by, if pct > 100u32 { 100u32 } else { pct }, 255u8, 255u8, 0u8)
+            by += 5i32
+        }
+        if a.settings.showmana {
+            let pct: u32 = if u.maxmana == 0u32 { if u.mana == 0u32 { 0u32 } else { 100u32 } } else { (u.mana * 100u32) / u.maxmana }
+            draw_bars(mut out, w, h, sx + 4i32, by, if pct > 100u32 { 100u32 } else { pct }, 0u8, 0u8, 255u8)
+        }
+        // Dead / hidden status indicators.
+        if same_map && u.dead && a.settings.showdeathicon {
+            draw_fill_rect(mut out, w, h, sx + 24i32, sy - 2i32, sx + 30i32, sy + 4i32, 240u8, 240u8, 240u8, 255u8)
+            draw_fill_rect(mut out, w, h, sx + 26i32, sy, sx + 28i32, sy + 2i32, 0u8, 0u8, 0u8, 255u8)
+        } else if same_map && u.hidden && a.settings.showhiddenicon {
+            draw_fill_rect(mut out, w, h, sx + 24i32, sy - 2i32, sx + 32i32, sy + 2i32, 120u8, 200u8, 255u8, 255u8)
+        }
+    }
+}
+
+fn render_masks(a: App, mut out: Vec<u8>, w: u32, h: u32) {
+    if a.view.free_view {
+        let cx: i32 = (w / 2u32).to_i32()
+        let cy: i32 = (h / 2u32).to_i32()
+        draw_line(mut out, w, h, cx, cy - 5i32, cx, cy + 5i32, 255u8, 255u8, 0u8, false)
+        draw_line(mut out, w, h, cx - 5i32, cy, cx + 5i32, cy, 255u8, 255u8, 0u8, false)
+    }
+    // Simple compass rose in the top-right corner.
+    if w > 40u32 && h > 40u32 {
+        let cx: i32 = w.to_i32() - 22i32
+        let cy: i32 = 22i32
+        draw_line(mut out, w, h, cx, cy - 12i32, cx, cy + 12i32, 200u8, 200u8, 200u8, false)
+        draw_line(mut out, w, h, cx - 12i32, cy, cx + 12i32, cy, 200u8, 200u8, 200u8, false)
+        draw_line(mut out, w, h, cx - 5i32, cy - 5i32, cx + 5i32, cy + 5i32, 120u8, 120u8, 120u8, false)
+        draw_line(mut out, w, h, cx + 5i32, cy - 5i32, cx - 5i32, cy + 5i32, 120u8, 120u8, 120u8, false)
+        draw_fill_rect(mut out, w, h, cx - 1i32, cy - 12i32, cx + 1i32, cy - 7i32, 255u8, 60u8, 60u8, 255u8)
+    }
+}
+
+/// Renders one full viewport frame into `out` (must already hold `w * h * 4` bytes).
+pub fn render_into(a: App, mut out: Vec<u8>, w: u32, h: u32, now_ms: u64) {
+    if w == 0u32 || h == 0u32 {
+        return
+    }
+    render_map_layer(a, mut out, w, h)
+    render_houses(a, mut out, w, h)
+    render_guardlines(a, mut out, w, h)
+    render_buildings(a, mut out, w, h)
+    render_pins_signals_deaths(a, mut out, w, h, now_ms)
+    render_users(a, mut out, w, h, now_ms)
+    render_masks(a, mut out, w, h)
+}
+
+/// Returns a short status/hover description for the object under the mouse world position.
+pub fn hover_text(a: App, now_ms: u64) -> str {
+    if !a.view.inside {
+        return ""
+    }
+    let mx: f32 = a.view.mouse_x.to_f32()
+    let my: f32 = a.view.mouse_y.to_f32()
+    let z: f32 = a.zoom()
+    // Users first (most specific).
+    for u in a.users {
+        if !u.has_pos {
+            continue
+        }
+        if u.map != a.facet && a.settings.dontrenderusersindifferentfacets {
+            continue
+        }
+        let half: f32 = if z > 0.0 { 1.0 / z } else { 1.0 }
+        if mx >= u.x.to_f32() - half && mx <= u.x.to_f32() + half
+            && my >= u.y.to_f32() - half && my <= u.y.to_f32() + half {
+            let status: str = if u.dead { "Dead" } else if u.paralyzed { "Paralyzed" } else if u.yellow_hits { "YellowHits" } else if u.poisoned { "Poisoned" } else { "N/A" }
+            return "${u.name}: (${u.x}, ${u.y}) Map: ${u.map} Status: ${status}"
+        }
+    }
+    // Deaths.
+    for d in a.deaths {
+        if d.map != a.facet || now_ms > d.expires_ms {
+            continue
+        }
+        let half: f32 = if z > 0.0 { 10.0 / z } else { 10.0 }
+        if mx >= d.x.to_f32() - half && mx <= d.x.to_f32() + half
+            && my >= d.y.to_f32() - half && my <= d.y.to_f32() + half {
+            let remain_s: u64 = if d.expires_ms > now_ms { (d.expires_ms - now_ms) / 1000u64 } else { 0u64 }
+            let mm: u64 = remain_s / 60u64
+            let ss: u64 = remain_s % 60u64
+            return "${d.name}'s tombstone - Remain: ${mm}:${ss}"
+        }
+    }
+    // Pins / shared labels.
+    for pin in a.pins {
+        if pin.map != a.facet {
+            continue
+        }
+        let half: f32 = if z > 0.0 { 8.0 / z } else { 8.0 }
+        if mx >= pin.x.to_f32() - half && mx <= pin.x.to_f32() + half
+            && my >= pin.y.to_f32() - half && my <= pin.y.to_f32() + half {
+            if pin.description.len > 0u64 {
+                if pin.shared {
+                    return "${pin.owner}: ${pin.description}"
+                }
+                return pin.description.clone()
+            }
+            if pin.shared {
+                return "${pin.owner}'s shared label (${pin.x}, ${pin.y})"
+            }
+            return "Pin (${pin.x}, ${pin.y})"
+        }
+    }
+    // Buildings (reverse order so top-most wins).
+    let s: u64 = a.build_sets.len()
+    while s > 0u64 {
+        s -= 1u64
+        let set = a.build_sets[s]
+        if !set.enabled {
+            continue
+        }
+        if set.smart && z < 1.0 && a.settings.hidelessimportantplaces {
+            continue
+        }
+        let e: u64 = set.entries.len()
+        while e > 0u64 {
+            e -= 1u64
+            let entry = set.entries[e]
+            if !entry.enabled || !marker_visible(a, entry.map) {
+                continue
+            }
+            let half_w: f32 = if set.icon_w > 0u32 { (set.icon_w.to_f32() * 0.5) / z } else { 4.0 / z }
+            let half_h: f32 = if set.icon_h > 0u32 { (set.icon_h.to_f32() * 0.5) / z } else { 4.0 / z }
+            if mx >= entry.x.to_f32() - half_w && mx <= entry.x.to_f32() + half_w
+                && my >= entry.y.to_f32() - half_h && my <= entry.y.to_f32() + half_h {
+                return entry.description.clone()
+            }
+        }
+    }
+    // Houses.
+    if a.settings.showhouses {
+        for h in a.houses {
+            if h.map != a.facet {
+                continue
+            }
+            if mx >= h.x.to_f32() && mx <= (h.x + h.w.to_i32()).to_f32()
+                && my >= h.y.to_f32() && my <= (h.y + h.h.to_i32()).to_f32() {
+                return h.description.clone()
+            }
+        }
+    }
+    ""
+}
+
+test "world_to_screen round trips with model.screen_to_world" {
+    let a = App {}
+    a.view.x = 3684.0
+    a.view.y = 2048.0
+    a.view.zoom_index = 4u32
+    a.view.angle = 45.0
+    let (sx, sy) = world_to_screen(a, 3684.0, 2048.0, 900.0, 620.0)
+    assert std.f32.abs(sx - 450.0) < 0.01 && std.f32.abs(sy - 310.0) < 0.01
+    let (wx, wy) = world_to_screen(a, 4000.0, 1800.0, 900.0, 620.0)
+    let (bx, by) = a.screen_to_world(wx, wy)
+    assert std.f32.abs(bx - 4000.0) < 0.05 && std.f32.abs(by - 1800.0) < 0.05
+}
+
+test "renderer fills black when no map is loaded" {
+    let a = App {}
+    let frame: Vec<u8> = Vec.filled(4u64 * 4u64 * 4u64, 0xAAu8)
+    render_into(a, mut frame, 4u32, 4u32, 0u64)
+    assert frame.len() == 64u64
+    assert frame[0u64] == 0u8 && frame[1u64] == 0u8 && frame[2u64] == 0u8 && frame[3u64] == 255u8
+    assert frame[63u64] == 255u8
+}

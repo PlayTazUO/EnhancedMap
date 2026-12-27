@@ -1,0 +1,231 @@
+/// Server-response parsing for the User Manager and Room Manager panels.
+namespace em
+
+pub fn privilege_name(level: u32) -> str {
+    match level {
+        0u32 => "Normal"
+        1u32 => "Room admin"
+        2u32 => "Server admin"
+        _ => "Normal"
+    }
+}
+
+pub fn App.um_append(mut a: App, message: str) {
+    if message.len == 0u64 {
+        return
+    }
+    a.um_output.push(message.clone())
+    if a.um_output.len() > 200u64 {
+        let _ = a.um_output.try_remove(0u64)
+    }
+}
+
+pub fn App.rm_append(mut a: App, message: str) {
+    if message.len == 0u64 {
+        return
+    }
+    a.rm_output.push(message.clone())
+    if a.rm_output.len() > 200u64 {
+        let _ = a.rm_output.try_remove(0u64)
+    }
+}
+
+pub fn App.note_room_name(mut a: App, room: str) {
+    if room.len == 0u64 {
+        return
+    }
+    let i: u64 = 0u64
+    while i < a.um_room_names.len() {
+        if a.um_room_names[i] == room {
+            return
+        }
+        i += 1u64
+    }
+    a.um_room_names.push(room.clone())
+}
+
+pub fn App.find_um_user(a: App, name: str) -> i64 {
+    let i: u64 = 0u64
+    while i < a.um_users.len() {
+        if a.um_users[i].name == name {
+            return i.to_i64()
+        }
+        i += 1u64
+    }
+    -1i64
+}
+
+pub fn App.find_rm_room(a: App, name: str) -> i64 {
+    let i: u64 = 0u64
+    while i < a.rm_rooms.len() {
+        if a.rm_rooms[i].name == name {
+            return i.to_i64()
+        }
+        i += 1u64
+    }
+    -1i64
+}
+
+fn parse_bool_text(s: str) -> bool {
+    s == "true" || s == "True" || s == "TRUE"
+}
+
+/// Parses one server response line into the manager structures. Returns true when the line is a
+/// machine-readable manager line (or a room-password response) that should not be echoed into the
+/// generic Admin panel log.
+pub fn App.handle_manager_response(mut a: App, message: str) -> bool {
+    if message.len == 0u64 {
+        return false
+    }
+    if message.starts_with("LSTUSR|") {
+        let parts: Vec<str> = std.text.split(message, "|")
+        if parts.len() >= 6u64 {
+            let name: str = parts[1].clone()
+            let room: str = parts[2].clone()
+            let level: u32 = parse_int_fallback(parts[3], 0).abs().to_u32()
+            let level_clamped: u32 = if level > 2u32 { 2u32 } else { level }
+            let entry = UserManagerEntry {
+                name,
+                room: room.clone(),
+                level: level_clamped,
+                banned: parse_bool_text(parts[4]),
+                online: parse_bool_text(parts[5]),
+            }
+            if a.find_um_user(entry.name) < 0i64 {
+                a.um_users.push(entry)
+            }
+            a.note_room_name(room)
+        }
+        return true
+    }
+    if message == "LSTUSR_END" {
+        let n: u64 = a.um_users.len()
+        if n == 1u64 {
+            a.um_status = "1 account".clone()
+        } else {
+            a.um_status = "${n} accounts".clone()
+        }
+        return true
+    }
+    if message.starts_with("LSTROM|") {
+        let parts: Vec<str> = std.text.split(message, "|")
+        if parts.len() >= 2u64 && parts[1].len > 0u64 {
+            let name: str = parts[1].clone()
+            a.note_room_name(name.clone())
+            if a.rm_loading_rooms {
+                let accounts: u32 = parse_int_fallback(parts[2], 0).abs().to_u32()
+                let online: u32 = parse_int_fallback(parts[3], 0).abs().to_u32()
+                let has_password: bool = if parts.len() >= 5u64 { parse_bool_text(parts[4]) } else { false }
+                if a.find_rm_room(name) < 0i64 {
+                    a.rm_rooms.push(RoomManagerEntry { name, accounts, online, has_password })
+                }
+            }
+        }
+        return true
+    }
+    if message == "LSTROM_END" {
+        if a.rm_loading_rooms {
+            a.rm_loading_rooms = false
+            let n: u64 = a.rm_rooms.len()
+            if n == 1u64 {
+                a.rm_status = "1 room".clone()
+            } else {
+                a.rm_status = "${n} rooms".clone()
+            }
+            if a.rm_selected.len > 0u64 && a.find_rm_room(a.rm_selected) < 0i64 {
+                a.rm_selected = "".clone()
+                a.rm_name = "".clone()
+            }
+        }
+        return true
+    }
+    if message.starts_with("LSTRMU|") {
+        if a.rm_awaiting_members {
+            let parts: Vec<str> = std.text.split(message, "|")
+            if parts.len() >= 3u64 && parts[1].len > 0u64 {
+                let name: str = parts[1].clone()
+                let level: u32 = parse_int_fallback(parts[2], 0).abs().to_u32()
+                let level_clamped: u32 = if level > 2u32 { 2u32 } else { level }
+                let banned: bool = if parts.len() >= 4u64 { parse_bool_text(parts[3]) } else { false }
+                let online: bool = if parts.len() >= 5u64 { parse_bool_text(parts[4]) } else { false }
+                let mut_dup = false
+                let i: u64 = 0u64
+                while i < a.rm_members.len() {
+                    if a.rm_members[i].name == name {
+                        mut_dup = true
+                        break
+                    }
+                    i += 1u64
+                }
+                if !mut_dup {
+                    a.rm_members.push(RoomMemberEntry { name, level: level_clamped, banned, online })
+                }
+            }
+        }
+        return true
+    }
+    if message == "LSTRMU_END" {
+        if a.rm_awaiting_members {
+            a.rm_awaiting_members = false
+            if a.rm_members.len() == 0u64 {
+                let note: str = "No accounts are assigned to this room.".clone()
+                a.rm_append(note.clone())
+                a.um_append(note)
+            }
+        }
+        return true
+    }
+    if a.rm_awaiting_password_for.len > 0u64 {
+        if message.starts_with("Password: ") {
+            a.rm_password = message[10u64..message.len].clone()
+            a.rm_password_visible = true
+            a.rm_awaiting_password_for = "".clone()
+            return true
+        }
+        if message == "Password not exists for this room" {
+            a.rm_password = "".clone()
+            a.rm_password_visible = false
+            a.rm_awaiting_password_for = "".clone()
+            a.rm_append(message.clone())
+            a.um_append(message.clone())
+            return true
+        }
+        if message == "You haven't right privileges." || message == "Room not exists." {
+            a.rm_awaiting_password_for = "".clone()
+            a.rm_append(message.clone())
+            a.um_append(message.clone())
+            return true
+        }
+    }
+    // General server response shared by both manager windows.
+    a.um_append(message.clone())
+    a.rm_append(message.clone())
+    false
+}
+
+test "manager response parser fills user, room and member lists" {
+    let a = App {}
+    assert a.handle_manager_response("LSTUSR|Alice|Main|1|false|true")
+    assert a.handle_manager_response("LSTUSR|Bob|Side|2|true|false")
+    assert a.handle_manager_response("LSTUSR_END")
+    assert a.um_users.len() == 2u64
+    assert a.um_users[0u64].name == "Alice" && a.um_users[0u64].level == 1u32 && a.um_users[0u64].online
+    assert a.um_users[1u64].banned && a.um_users[1u64].room == "Side"
+    assert a.um_status == "2 accounts"
+    assert a.um_room_names.len() == 2u64
+    a.rm_loading_rooms = true
+    assert a.handle_manager_response("LSTROM|Main|2|1|true")
+    assert a.handle_manager_response("LSTROM_END")
+    assert a.rm_rooms.len() == 1u64 && a.rm_rooms[0u64].name == "Main" && a.rm_rooms[0u64].accounts == 2u32
+    assert a.rm_rooms[0u64].has_password && a.rm_status == "1 room"
+    a.rm_awaiting_members = true
+    assert a.handle_manager_response("LSTRMU|Alice|1|false|true")
+    assert a.handle_manager_response("LSTRMU_END")
+    assert a.rm_members.len() == 1u64 && a.rm_members[0u64].level == 1u32
+    a.rm_awaiting_password_for = "Main".clone()
+    assert a.handle_manager_response("Password: secret")
+    assert a.rm_password == "secret" && a.rm_password_visible
+    // General responses are appended to both outputs and not "handled" as suppressed.
+    assert !a.handle_manager_response("Done!")
+    assert a.um_output.len() == 1u64 && a.rm_output.len() == 1u64
+}

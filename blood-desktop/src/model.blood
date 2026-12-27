@@ -1,0 +1,587 @@
+/// Owned data model for the EnhancedMap desktop rewrite.
+///
+/// Everything stored in `App` is plain owned data (`str`, `Vec`, numbers, structs) so the
+/// UI runner can keep it across turns. Filesystem and socket handles live in the outer loop.
+namespace em
+
+pub struct MapEntry {
+    index: u32 = 0
+    file_index: u32 = 0
+    width: u32 = 0
+    height: u32 = 0
+    name: str = ""
+}
+
+pub struct UserEntry {
+    name: str = ""
+    connected: bool = false
+    has_pos: bool = false
+    x: i32 = 0
+    y: i32 = 0
+    map: u32 = 0
+    hp: u32 = 0
+    stam: u32 = 0
+    mana: u32 = 0
+    maxhp: u32 = 0
+    maxstam: u32 = 0
+    maxmana: u32 = 0
+    flag: u8 = 0
+    poisoned: bool = false
+    yellow_hits: bool = false
+    paralyzed: bool = false
+    dead: bool = false
+    hidden: bool = false
+    panic: bool = false
+    color: u32 = 0xffff_ffffu32
+    font: str = ""
+    font_size: f32 = 12.0
+    font_style: u8 = 0
+    highlighted: bool = false
+    last_seen_ms: u64 = 0
+    panic_last_ms: u64 = 0
+}
+
+pub struct ChatEntry {
+    name: str = ""
+    message: str = ""
+    color: u32 = 0xffff_ffffu32
+    is_self: bool = false
+}
+
+pub struct LogEntry {
+    text: str = ""
+    color: u32 = 0xffff_ffffu32
+}
+
+pub struct PinEntry {
+    owner: str = ""
+    x: i32 = 0
+    y: i32 = 0
+    map: u32 = 0
+    description: str = ""
+    shared: bool = false
+}
+
+pub struct SignalEntry {
+    x: i32 = 0
+    y: i32 = 0
+    map: u32 = 0
+    started_ms: u64 = 0
+    alert: bool = false
+}
+
+pub struct DeathEntry {
+    name: str = ""
+    x: i32 = 0
+    y: i32 = 0
+    map: u32 = 0
+    expires_ms: u64 = 0
+}
+
+pub struct BuildingEntry {
+    description: str = ""
+    x: i32 = 0
+    y: i32 = 0
+    map: u32 = 0
+    enabled: bool = true
+    show_name: bool = false
+    is_town: bool = false
+    is_uoam: bool = false
+}
+
+pub struct BuildSet {
+    name: str = ""
+    smart: bool = false
+    enabled: bool = true
+    entries: Vec<BuildingEntry> = []
+    icon_w: u32 = 0
+    icon_h: u32 = 0
+    icon_rgba: Vec<u8> = []
+}
+
+pub struct HouseEntry {
+    graphic: u32 = 0
+    x: i32 = 0
+    y: i32 = 0
+    w: u32 = 0
+    h: u32 = 0
+    map: u32 = 0
+    description: str = ""
+}
+
+pub struct GuardlineEntry {
+    x: i32 = 0
+    y: i32 = 0
+    w: u32 = 0
+    h: u32 = 0
+    map: u32 = 0
+}
+
+/// View / interaction state for the map canvas.
+pub struct ViewState {
+    x: f32 = 0.0
+    y: f32 = 0.0
+    zoom_index: u32 = 4
+    angle: f32 = 45.0
+    free_view: bool = true
+    followed: str = ""
+    dragging: bool = false
+    drag_x: f32 = 0.0
+    drag_y: f32 = 0.0
+    mouse_x: i32 = 0
+    mouse_y: i32 = 0
+    mouse_sx: f32 = 0.0
+    mouse_sy: f32 = 0.0
+    inside: bool = false
+    width: f32 = 900.0
+    height: f32 = 620.0
+}
+
+/// Network connection state tracked remotely from `IoState` so UI can show it.
+pub struct NetState {
+    status: u8 = 0          // 0 offline, 1 waiting/connecting, 2 online
+    access_level: u8 = 0    // 0 normal, 1 room admin, 2 server admin
+    protocol: u8 = 0
+    room: str = ""
+    can_send: bool = false
+    retry_count: u32 = 0
+    reconnect_at_ms: u64 = 0
+    last_error: str = ""
+    total_in: u64 = 0
+    total_out: u64 = 0
+    last_packet_ms: u64 = 0
+}
+
+pub struct UserManagerEntry {
+    name: str = ""
+    room: str = ""
+    level: u32 = 0
+    banned: bool = false
+    online: bool = false
+}
+
+pub struct RoomManagerEntry {
+    name: str = ""
+    accounts: u32 = 0
+    online: u32 = 0
+    has_password: bool = false
+}
+
+pub struct RoomMemberEntry {
+    name: str = ""
+    level: u32 = 0
+    banned: bool = false
+    online: bool = false
+}
+
+/// Active overlay panel / tab. Only one side panel is open at a time.
+@derive(Copy, Eq)
+pub enum Panel {
+    None
+    Chat
+    Players
+    Settings
+    Markers
+    Search
+    Coords
+    Labels
+    Admin
+    Password
+    MapMaker
+    UserManager
+    RoomManager
+}
+
+/// Complete UI application state.
+pub struct App {
+    settings: Settings = Settings {}
+    base_dir: str = "."
+    config_path: str = "config.xml"
+
+    maps: Vec<MapEntry> = []
+    facet: u32 = 0
+    view: ViewState = ViewState {}
+    net: NetState = NetState {}
+
+    users: Vec<UserEntry> = []
+    chat: Vec<ChatEntry> = []
+    log: Vec<LogEntry> = []
+    pins: Vec<PinEntry> = []
+    signals: Vec<SignalEntry> = []
+    deaths: Vec<DeathEntry> = []
+
+    build_sets: Vec<BuildSet> = []
+    houses: Vec<HouseEntry> = []
+    guardlines: Vec<GuardlineEntry> = []
+
+    // Current decoded map image, tightly packed RGBA8.
+    map_pixels: Vec<u8> = []
+    map_pixels_facet: u32 = 0
+    map_pixels_kind: u32 = 0
+    map_loaded: bool = false
+    map_size: u32 = 0
+    map_pix_w: u32 = 0
+    map_pix_h: u32 = 0
+    map_error: str = ""
+
+    // Panel / form state is owned so UI handlers stay pure.
+    panel: Panel = .None
+    show_side: bool = false
+    tab: u8 = 0
+
+    chat_input: str = ""
+    send_input: str = ""
+    chat_follow_tail: bool = true
+
+    // connection form mirrors settings while editing
+    form_username: str = ""
+    form_password: str = ""
+    form_room: str = ""
+    form_ip: str = ""
+    form_port: str = ""
+    form_remember_credentials: bool = true
+    form_remember_server: bool = true
+    form_autologin: bool = false
+    form_autorreconnect: bool = false
+
+    // search / coords / label forms
+    search_query: str = ""
+    search_selected: i64 = -1
+    coord_mode: u8 = 0
+    coord_x: str = "0"
+    coord_y: str = "0"
+    coord_lat_deg: str = "0"
+    coord_lat_min: str = "0"
+    coord_lon_deg: str = "0"
+    coord_lon_min: str = "0"
+    coord_lat_south: bool = false
+    coord_lon_east: bool = false
+    coord_map: str = "0"
+    label_x: str = "0"
+    label_y: str = "0"
+    label_map: str = "0"
+    label_text: str = ""
+
+    // marker editor form
+    marker_filter: str = ""
+    marker_category: str = ""
+    marker_desc: str = ""
+    marker_x: str = "0"
+    marker_y: str = "0"
+    marker_map: str = "0"
+    marker_show_name: bool = false
+    marker_edit_index: i64 = -1
+    marker_category_open: bool = false
+
+    // admin / password forms
+    admin_keyword: str = ""
+    admin_args: str = ""
+    admin_target: str = ""
+    admin_password: str = ""
+    admin_room: str = ""
+    admin_level: str = "0"
+    pw_current: str = ""
+    pw_new: str = ""
+    pw_confirm: str = ""
+
+    // map maker form
+    maker_folder: str = ""
+    maker_detailed: bool = true
+    maker_status: str = ""
+    maker_running: bool = false
+    maker_maps: Vec<MapEntry> = []
+    maker_log: Vec<str> = []
+
+    // user manager
+    um_users: Vec<UserManagerEntry> = []
+    um_room_names: Vec<str> = []
+    um_status: str = ""
+    um_output: Vec<str> = []
+    um_selected: str = ""
+    um_username: str = ""
+    um_password: str = ""
+    um_room: str = ""
+    um_level: u32 = 0
+    um_confirm_delete: bool = false
+
+    // room manager
+    rm_rooms: Vec<RoomManagerEntry> = []
+    rm_members: Vec<RoomMemberEntry> = []
+    rm_status: str = ""
+    rm_output: Vec<str> = []
+    rm_selected: str = ""
+    rm_name: str = ""
+    rm_password: str = ""
+    rm_password_visible: bool = false
+    rm_awaiting_password_for: str = ""
+    rm_loading_rooms: bool = false
+    rm_awaiting_members: bool = false
+    rm_confirm_delete: bool = false
+
+    // one-shot flags consumed by the outer loop
+    need_config_save: bool = false
+    need_map_load: bool = true
+    need_defs_load: bool = true
+    need_connect: bool = false
+    need_disconnect: bool = false
+    need_marker_save: bool = false
+    need_maker_scan: bool = false
+    need_map_generate: bool = false
+    need_upload: bool = true
+    need_password_update: bool = false
+    new_password: str = ""
+    quit_requested: bool = false
+    tick_ms: u64 = 0
+    frames: u64 = 0
+    fps: u32 = 0
+    fps_window_start: u64 = 0
+    fps_window_frames: u32 = 0
+
+    // packets queued by UI callbacks, flushed by the outer loop
+    outgoing: Vec<Vec<u8>> = []
+    pending_chat: Vec<str> = []
+    admin_responses: Vec<str> = []
+
+    // UI host state mirror (updated by resize/messages and the outer loop)
+    image_id: ui.ImageId = ui.ImageId.none()
+    window_w: f32 = 1200.0
+    window_h: f32 = 800.0
+    window_scale: f32 = 1.0
+    map_picker_open: bool = false
+    map_picker_page: u64 = 0u64
+}
+
+pub fn now_ms() -> u64 needs { std.sys.Clock } {
+    std.time.wall_ns().to_u64() / 1_000_000u64
+}
+
+pub fn App.add_log(mut a: App, text: str, color: u32) {
+    a.log.push(LogEntry { text: text.clone(), color })
+    if a.log.len() > 400u64 {
+        let _ = a.log.try_remove(0u64)
+    }
+}
+
+pub fn App.add_chat(mut a: App, name: str, message: str, color: u32, self_msg: bool) {
+    a.chat.push(ChatEntry { name: name.clone(), message: message.clone(), color, is_self: self_msg })
+    if a.chat.len() > 400u64 {
+        let _ = a.chat.try_remove(0u64)
+    }
+    a.add_log("[Chat][${name}]: ${message}", 83u32)
+}
+
+pub fn App.enqueue(mut a: App, move packet: Vec<u8>) {
+    a.outgoing.push(move packet)
+}
+
+pub fn App.user_index(a: App, name: str) -> Option<u64> {
+    let i: u64 = 0u64
+    while i < a.users.len() {
+        if a.users[i].name == name {
+            return .Some(i)
+        }
+        i += 1u64
+    }
+    .None
+}
+
+pub fn App.ensure_user(mut a: App, name: str) -> u64 {
+    if a.user_index(name) is .Some(ix) {
+        return ix
+    }
+    a.users.push(UserEntry { name: name.clone(), connected: true, last_seen_ms: a.tick_ms })
+    a.users.len() - 1u64
+}
+
+pub fn App.set_user_connected(mut a: App, name: str, connected: bool) {
+    let ix = a.ensure_user(name)
+    a.users[ix].connected = connected
+    if connected {
+        a.users[ix].last_seen_ms = a.tick_ms
+    }
+}
+
+pub fn App.clear_users(mut a: App) {
+    a.users.clear()
+    a.view.followed = ""
+}
+
+pub fn App.remove_shared_labels_of(mut a: App, owner: str) {
+    let i: u64 = 0u64
+    while i < a.pins.len() {
+        if a.pins[i].shared && a.pins[i].owner == owner {
+            let _ = a.pins.try_remove(i)
+        } else {
+            i += 1u64
+        }
+    }
+}
+
+pub fn App.clear_shared_labels(mut a: App) {
+    let i: u64 = 0u64
+    while i < a.pins.len() {
+        if a.pins[i].shared {
+            let _ = a.pins.try_remove(i)
+        } else {
+            i += 1u64
+        }
+    }
+}
+
+pub fn App.clear_deaths_of(mut a: App, name: str) {
+    let i: u64 = 0u64
+    while i < a.deaths.len() {
+        if a.deaths[i].name == name {
+            let _ = a.deaths.try_remove(i)
+        } else {
+            i += 1u64
+        }
+    }
+}
+
+pub fn App.current_map(a: App) -> Option<MapEntry> {
+    let i: u64 = 0u64
+    while i < a.maps.len() {
+        if a.maps[i].index == a.facet {
+            return .Some(a.maps[i].clone())
+        }
+        i += 1u64
+    }
+    .None
+}
+
+pub fn App.map_name(a: App, index: u32) -> str {
+    let i: u64 = 0u64
+    while i < a.maps.len() {
+        if a.maps[i].index == index {
+            return a.maps[i].name.clone()
+        }
+        i += 1u64
+    }
+    "?"
+}
+
+/// Zoom values mirror `Global._zooms` from the .NET client: wheel up (`plus`) zooms in.
+pub fn zoom_value(index: u32) -> f32 {
+    match index {
+        0u32 => 0.125
+        1u32 => 0.25
+        2u32 => 0.5
+        3u32 => 0.75
+        4u32 => 1.0
+        5u32 => 1.5
+        6u32 => 2.0
+        7u32 => 4.0
+        8u32 => 6.0
+        _ => 8.0
+    }
+}
+
+pub fn App.zoom(a: App) -> f32 {
+    zoom_value(a.view.zoom_index)
+}
+
+pub fn App.zoom_by(mut a: App, plus: bool) {
+    if plus {
+        if a.view.zoom_index > 0u32 {
+            a.view.zoom_index -= 1u32
+        }
+    } else {
+        if a.view.zoom_index < 9u32 {
+            a.view.zoom_index += 1u32
+        }
+    }
+    a.need_upload = true
+}
+
+pub fn App.set_zoom(mut a: App, index: u32) {
+    a.view.zoom_index = if index > 9u32 { 4u32 } else { index }
+    a.need_upload = true
+}
+
+pub fn App.clamp_view(mut a: App) {
+    if a.current_map() is .Some(m) {
+        let w = m.width.to_f32()
+        let h = m.height.to_f32()
+        if a.view.x < 0.0 { a.view.x = 0.0 }
+        if a.view.y < 0.0 { a.view.y = 0.0 }
+        if a.view.x > w { a.view.x = w }
+        if a.view.y > h { a.view.y = h }
+    }
+}
+
+/// Rotation used by MouseManager.Location and panning: positive uses the legacy rotate helper.
+pub fn App.screen_to_world(a: App, sx: f32, sy: f32) -> (f32, f32) {
+    let z = a.zoom()
+    let dx = sx - a.view.width * 0.5
+    let dy = sy - a.view.height * 0.5
+    // inverse of the clockwise screen rotation by angle degrees
+    let rad = -a.view.angle * 3.14159265 / 180.0
+    let inv = rotate_f32(dx / z, dy / z, rad)
+    (a.view.x + inv.0, a.view.y + inv.1)
+}
+
+pub fn rotate_f32(x: f32, y: f32, rad: f32) -> (f32, f32) {
+    let c = std.f32.cos(rad)
+    let s = std.f32.sin(rad)
+    (c * x - s * y, s * x + c * y)
+}
+
+/// `FormatCoordinates` equivalent from Utility.cs.
+pub fn format_coords(map_index: u32, map_w: u32, map_h: u32, x: i32, y: i32) -> (i32, i32, i32, i32, bool, bool) {
+    let _ = map_w
+    let _ = map_h
+    let x_center = 1323i32
+    let y_center = 1624i32
+    if (map_index == 0u32 || map_index == 1u32) && x >= 5120 {
+        x_center = 5936
+    }
+    if (map_index == 0u32 || map_index == 1u32) && y >= 2304 {
+        y_center = 3112
+    }
+    let x_width = 5120i32
+    let y_height = 4096i32
+    let abs_long = ((x - x_center) * 360) .to_f32() / x_width.to_f32()
+    let abs_lat = ((y - y_center) * 360).to_f32() / y_height.to_f32()
+    if abs_long > 180.0 {
+        abs_long = -180.0 + abs_long % 180.0
+    }
+    if abs_lat > 180.0 {
+        abs_lat = -180.0 + abs_lat % 180.0
+    }
+    let east = abs_long >= 0.0
+    let south = abs_lat >= 0.0
+    if abs_long < 0.0 { abs_long = -abs_long }
+    if abs_lat < 0.0 { abs_lat = -abs_lat }
+    let x_long = abs_long.to_i32()
+    let y_lat = abs_lat.to_i32()
+    let x_mins = ((abs_long % 1.0) * 60.0).to_i32()
+    let y_mins = ((abs_lat % 1.0) * 60.0).to_i32()
+    (y_lat, y_mins, x_long, x_mins, east, south)
+}
+
+test "zoom table matches legacy Global zooms" {
+    assert zoom_value(0u32) == 0.125
+    assert zoom_value(4u32) == 1.0
+    assert zoom_value(9u32) == 8.0
+}
+
+test "coordinate conversion matches Utility.ComputeMapDetails" {
+    let (lat, lmin, lon, lmin2, east, south) = format_coords(0u32, 7168u32, 4096u32, 1323, 1624)
+    assert lat == 0 && lmin == 0 && lon == 0 && lmin2 == 0 && east && south
+    let (lat2, _, lon2, _, east2, _) = format_coords(0u32, 7168u32, 4096u32, 1323 + 2560, 1624)
+    assert lat2 == 0 && lon2 == 180 && east2
+}
+
+test "screen_to_world inverts the rendering transform" {
+    let a = App {}
+    a.view.x = 500.0
+    a.view.y = 400.0
+    a.view.width = 800.0
+    a.view.height = 600.0
+    a.view.zoom_index = 4u32
+    a.view.angle = 45.0
+    let (wx, wy) = a.screen_to_world(400.0, 300.0)
+    assert std.f32.abs(wx - 500.0) < 0.01
+    assert std.f32.abs(wy - 400.0) < 0.01
+}

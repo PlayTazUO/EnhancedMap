@@ -12,6 +12,11 @@ concurrency:
 permissions:
   contents: read
 
+env:
+  # Keep this in sync with the setup-blood action tag and blood-desktop/package.lock.
+  BLOOD_VERSION: "0.0.25"
+  WGPU_NATIVE_VERSION: "29.0.1.1"
+
 jobs:
   build:
     name: Build ${{ matrix.rid }}
@@ -22,7 +27,7 @@ jobs:
         include:
           - os: windows-latest
             rid: win-x64
-          - os: ubuntu-latest
+          - os: ubuntu-24.04
             rid: linux-x64
           - os: macos-latest
             rid: osx-arm64
@@ -32,6 +37,86 @@ jobs:
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: "10.0.x"
+
+      - name: Install Blood toolchain (Linux/macOS)
+        if: runner.os != 'Windows'
+        uses: anomalyco/blood/.github/actions/setup-blood@v0.0.25
+        with:
+          version: ${{ env.BLOOD_VERSION }}
+
+      - name: Install Blood toolchain (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $ver = $env:BLOOD_VERSION
+          $installer = Join-Path $env:RUNNER_TEMP 'install-blood.ps1'
+          Invoke-WebRequest -UseBasicParsing -Uri "https://raw.githubusercontent.com/anomalyco/blood/v$ver/tools/install/install.ps1" -OutFile $installer
+          $root = Join-Path $env:RUNNER_TEMP 'blood'
+          & pwsh -NoProfile -ExecutionPolicy Bypass -File $installer -Version $ver -InstallRoot $root -NoPathUpdate -SkipDoctor
+          if ($LASTEXITCODE -ne 0) { throw "Blood installer failed with exit code $LASTEXITCODE" }
+          $bin = Join-Path $root 'bin'
+          if (-not (Test-Path (Join-Path $bin 'blood.exe'))) { throw "blood.exe was not installed at $bin" }
+          $bin | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+          & (Join-Path $bin 'blood.exe') --version
+
+      - name: Install Blood Linux build dependencies
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo install -d /usr/share/keyrings
+          curl -fsSL https://apt.llvm.org/llvm-snapshot.gpg.key | sudo gpg --dearmor --yes -o /usr/share/keyrings/apt-llvm.gpg
+          echo "deb [signed-by=/usr/share/keyrings/apt-llvm.gpg] https://apt.llvm.org/noble/ llvm-toolchain-noble-19 main" | sudo tee /etc/apt/sources.list.d/apt-llvm-19.list >/dev/null
+          sudo apt-get update -qq
+          sudo apt-get install -yqq --no-install-recommends \
+            clang-19 lld-19 libclang-19-dev libclang-rt-19-dev pkg-config patchelf unzip \
+            libwayland-dev libxkbcommon-dev libxcb1-dev libxcb-randr0-dev \
+            libharfbuzz-dev libfontconfig1-dev libfreetype-dev
+          sudo ln -sf /usr/bin/clang-19 /usr/local/bin/clang
+          sudo ln -sf /usr/bin/clang-19 /usr/local/bin/clang++
+          sudo ln -sf /usr/bin/ld.lld-19 /usr/local/bin/ld.lld
+          sudo ln -sf /usr/bin/lld-19 /usr/local/bin/lld
+          echo "BLOOD_CC=/usr/bin/clang-19" >> "$GITHUB_ENV"
+          curl -fsSL "https://github.com/gfx-rs/wgpu-native/releases/download/v${WGPU_NATIVE_VERSION}/wgpu-linux-x86_64-release.zip" -o "$RUNNER_TEMP/wgpu-native.zip"
+          sudo unzip -q -o "$RUNNER_TEMP/wgpu-native.zip" -d /usr/local
+          sudo ldconfig
+          /usr/local/bin/clang --version
+          test -f /usr/local/include/webgpu/webgpu.h
+          test -f /usr/local/lib/libwgpu_native.so
+
+      - name: Set up MSVC developer environment (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $vswhere = "C:\Program Files (x86)\Microsoft Visual Studio\Installer\vswhere.exe"
+          if (-not (Test-Path -LiteralPath $vswhere)) { throw "vswhere.exe not found at $vswhere" }
+          $vsPath = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          if ([string]::IsNullOrWhiteSpace($vsPath)) { throw "No Visual Studio installation with VC.Tools.x86.x64 found." }
+          $devShellDll = Join-Path $vsPath "Common7\Tools\Microsoft.VisualStudio.DevShell.dll"
+          Import-Module $devShellDll
+          $beforePath = $env:PATH -split ';'
+          Enter-VsDevShell -VsInstallPath $vsPath -Arch amd64 -HostArch amd64 -SkipAutomaticLocation | Out-Null
+          $afterPath = $env:PATH -split ';'
+          $beforeSet = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+          foreach ($p in $beforePath) { if ($p) { [void]$beforeSet.Add($p) } }
+          foreach ($p in $afterPath) {
+            if ($p -and -not $beforeSet.Contains($p)) { $p | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append }
+          }
+          foreach ($v in @("INCLUDE", "LIB", "LIBPATH", "WindowsSdkDir", "WindowsSDKVersion", "VCToolsInstallDir")) {
+            $val = [System.Environment]::GetEnvironmentVariable($v)
+            if (-not [string]::IsNullOrWhiteSpace($val)) { "$v=$val" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append }
+          }
+          $llvmBin = Join-Path $env:ProgramFiles "LLVM\bin"
+          if (-not (Test-Path -LiteralPath (Join-Path $llvmBin "clang.exe"))) {
+            throw "LLVM clang.exe not found at $llvmBin"
+          }
+          if (-not (Test-Path -LiteralPath (Join-Path $llvmBin "lld-link.exe"))) {
+            throw "LLVM lld-link.exe not found at $llvmBin"
+          }
+          $llvmBin | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+          Write-Host "Using LLVM from $llvmBin (SDK $($env:WindowsSDKVersion))"
 
       - name: Compute build version
         id: version
@@ -44,10 +129,61 @@ jobs:
       - name: Publish server
         run: dotnet publish EnhancedMapServerNetCore/EnhancedMapServerNetCore/EnhancedMapServerNetCore.csproj -c Release -r ${{ matrix.rid }} --self-contained true -o publish/server -p:Version=${{ steps.version.outputs.value }}
 
+      - name: Build Blood desktop client (Linux/macOS)
+        if: runner.os != 'Windows'
+        shell: bash
+        working-directory: blood-desktop
+        run: |
+          set -euo pipefail
+          mkdir -p ../publish/blood
+          blood --version
+          blood --frozen pkg fetch
+          blood build em.main -o ../publish/blood/EnhancedMap-Blood
+          test -x ../publish/blood/EnhancedMap-Blood
+
+      - name: Build Blood desktop client (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        working-directory: blood-desktop
+        run: |
+          $ErrorActionPreference = 'Stop'
+          New-Item -ItemType Directory -Force ../publish/blood | Out-Null
+          & blood --version
+          if ($LASTEXITCODE -ne 0) { throw "blood --version failed" }
+          & blood --frozen pkg fetch
+          if ($LASTEXITCODE -ne 0) { throw "blood pkg fetch failed" }
+          & blood build em.main -o ../publish/blood/EnhancedMap-Blood.exe
+          if ($LASTEXITCODE -ne 0) { throw "blood build failed" }
+          if (-not (Test-Path ../publish/blood/EnhancedMap-Blood.exe)) { throw "Blood build produced no executable" }
+
+      - name: Stage Blood runtime assets
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p publish/blood/Definitions publish/blood/Icon
+          cp -R libs/Files/Definitions/. publish/blood/Definitions/
+          cp -R libs/Files/Icon/. publish/blood/Icon/
+
+      - name: Bundle Linux Blood renderer library
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          cp /usr/local/lib/libwgpu_native.so publish/blood/
+          patchelf --set-rpath '$ORIGIN' publish/blood/EnhancedMap-Blood
+          ldd publish/blood/EnhancedMap-Blood || true
+
       - uses: actions/upload-artifact@v4
         with:
           name: desktop-${{ matrix.rid }}
           path: publish/desktop
+          compression-level: 0
+          if-no-files-found: error
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: blood-${{ matrix.rid }}
+          path: publish/blood
           compression-level: 0
           if-no-files-found: error
 
@@ -87,11 +223,12 @@ jobs:
             rid="${name#*-}"
             case "$app" in
               desktop) appname="EnhancedMap-Desktop" ;;
+              blood)   appname="EnhancedMap-Blood" ;;
               server)  appname="EnhancedMapServer" ;;
               *) echo "Unknown artifact: $name"; exit 1 ;;
             esac
             # Artifacts do not retain file mode bits, so restore the exec bit on the app hosts.
-            find "$dir" -type f \( -name 'EnhancedMap.Desktop' -o -name 'EnhancedMapServer' \) -exec chmod +x {} +
+            find "$dir" -type f \( -name 'EnhancedMap.Desktop' -o -name 'EnhancedMap-Blood' -o -name 'EnhancedMapServer' \) -exec chmod +x {} +
             (cd "$dir" && zip -r -q "$GITHUB_WORKSPACE/release/${appname}-${rid}.zip" .)
           done
           ls -lh release
@@ -108,7 +245,12 @@ jobs:
           BUILD_VERSION: ${{ steps.version.outputs.value }}
         run: |
           cat > notes.md <<'EOF'
-          Automated build of the EnhancedMap desktop and server.
+          Automated build of EnhancedMap: the .NET desktop client, the Blood desktop client, and the server.
+
+          Assets:
+          - `EnhancedMap-Desktop-*.zip` — .NET 10 + Avalonia desktop client
+          - `EnhancedMap-Blood-*.zip` — Blood-native desktop client (includes Definitions/ and Icon/)
+          - `EnhancedMapServer-*.zip` — EnhancedMap server
 
           Platforms:
           - Windows (x64)

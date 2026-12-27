@@ -1,0 +1,580 @@
+/// Loads and saves EnhancedMap marker definitions, house records, guardlines and UOAM `.map`
+/// place files, mirroring `FilesManager` from the C# client.
+namespace em
+
+pub struct UoamLine {
+    kind: str = ""
+    x: i32 = 0
+    y: i32 = 0
+    map: u32 = 0
+    desc: str = ""
+}
+
+pub fn parse_int_fallback(s: str, fallback: i32) -> i32 {
+    let t = std.text.trim(s)
+    if t.len == 0u64 {
+        return fallback
+    }
+    let parsed: Option<i64> = try { .Some(std.text.parse_i64(t)?) } catch { err => .None }
+    if parsed is .Some(v) {
+        if v > 2147483647i64 || v < -2147483648i64 {
+            return fallback
+        }
+        return v.to_i32()
+    }
+    fallback
+}
+
+pub fn parse_uint_fallback(s: str, fallback: u32) -> u32 {
+    let t = std.text.trim(s)
+    if t.len == 0u64 {
+        return fallback
+    }
+    let parsed: Option<u64> = try { .Some(std.text.parse_u64(t)?) } catch { err => .None }
+    if parsed is .Some(v) {
+        if v > 4294967295u64 {
+            return fallback
+        }
+        return v.to_u32()
+    }
+    fallback
+}
+
+fn hex_digit(c: u8) -> Option<u32> {
+    if c >= '0' && c <= '9' {
+        .Some((c - '0').to_u32())
+    } else if c >= 'a' && c <= 'f' {
+        .Some((c - 'a' + 10u8).to_u32())
+    } else if c >= 'A' && c <= 'F' {
+        .Some((c - 'A' + 10u8).to_u32())
+    } else {
+        .None
+    }
+}
+
+pub fn parse_hex_u32(s: str) -> u32 {
+    let t = std.text.trim(s)
+    let out: u32 = 0u32
+    let i: u64 = 0u64
+    while i < t.len {
+        match hex_digit(t.byte(i)) {
+            .Some(d) => out = (out << 4u32) | d,
+            .None => return out,
+        }
+        i += 1u64
+    }
+    out
+}
+
+/// Parses a house graphic field: decimal first, hex fallback (C# `ushort.TryParse` then hex).
+pub fn parse_graphic(s: str) -> u32 {
+    let t = std.text.trim(s)
+    let dec: Option<u64> = try { .Some(std.text.parse_u64(t)?) } catch { err => .None }
+    if dec is .Some(v) {
+        if v <= 4294967295u64 {
+            return v.to_u32()
+        }
+    }
+    parse_hex_u32(t)
+}
+
+fn is_ws_byte(c: u8) -> bool {
+    c == ' ' || c == '\t' || c == '\r' || c == '\n' || c == 11u8 || c == 12u8
+}
+
+fn parse_uint_at(line: str, pos: u64) -> Option<(u64, u64)> {
+    let start: u64 = pos
+    let cur: u64 = pos
+    let value: u64 = 0u64
+    let overflow = false
+    while cur < line.len && std.text.is_ascii_digit(line.byte(cur)) {
+        let d: u64 = (line.byte(cur) - '0').to_u64()
+        if value > 1844674407370955161u64 {
+            overflow = true
+        } else {
+            value = value * 10u64 + d
+        }
+        cur += 1u64
+    }
+    if cur == start || overflow {
+        .None
+    } else {
+        .Some((value, cur))
+    }
+}
+
+/// Parses one UOAM `.map` line matching `^([\+-])(.*):\s+(\d+)\s+(\d+)\s+(\d+)\s+(.*)$`.
+pub fn parse_uoam_line(line: str) -> Option<UoamLine> {
+    if line.len < 8u64 {
+        return .None
+    }
+    let sign: u8 = line.byte(0u64)
+    if sign != '+' && sign != '-' {
+        return .None
+    }
+    // Try each `:<whitespace>` candidate; the C# regex is greedy on the type group, so later
+    // colons win when their tail also parses as the coordinate triple.
+    let best: Option<UoamLine> = .None
+    let i: u64 = 1u64
+    while i + 1u64 < line.len {
+        if line.byte(i) == ':' && is_ws_byte(line.byte(i + 1u64)) {
+            let p: u64 = i + 1u64
+            while p < line.len && is_ws_byte(line.byte(p)) {
+                p += 1u64
+            }
+            let rx = parse_uint_at(line, p)
+            if rx is .Some((xv, p1)) {
+                let q: u64 = p1
+                if q < line.len && is_ws_byte(line.byte(q)) {
+                    while q < line.len && is_ws_byte(line.byte(q)) {
+                        q += 1u64
+                    }
+                    let ry = parse_uint_at(line, q)
+                    if ry is .Some((yv, p2)) {
+                        let r: u64 = p2
+                        if r < line.len && is_ws_byte(line.byte(r)) {
+                            while r < line.len && is_ws_byte(line.byte(r)) {
+                                r += 1u64
+                            }
+                            let rm = parse_uint_at(line, r)
+                            if rm is .Some((mv, p3)) {
+                                if p3 < line.len && is_ws_byte(line.byte(p3)) {
+                                    let d: u64 = p3
+                                    while d < line.len && is_ws_byte(line.byte(d)) {
+                                        d += 1u64
+                                    }
+                                    if xv <= 2147483647u64 && yv <= 2147483647u64 && mv <= 4294967295u64 && d <= line.len {
+                                        best = .Some(UoamLine {
+                                            kind: line[1u64..i].clone(),
+                                            x: xv.to_i32(),
+                                            y: yv.to_i32(),
+                                            map: mv.to_u32(),
+                                            desc: line[d..line.len].clone(),
+                                        })
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        i += 1u64
+    }
+    best
+}
+
+pub fn apply_definition_line(mut set: BuildSet, line: str) {
+    if line.len == 0u64 {
+        return
+    }
+    let parts: Vec<str> = std.text.split(line, "\t")
+    if parts.len() < 5u64 {
+        return
+    }
+    let enabled: bool = parts[0] == "+"
+    let desc: str = std.text.trim(parts[1])
+    let x: i32 = parse_int_fallback(parts[2], 0)
+    let y: i32 = parse_int_fallback(parts[3], 0)
+    let map: u32 = parse_uint_fallback(parts[4], 0u32)
+    let show_name: bool = false
+    if parts.len() >= 6u64 {
+        show_name = std.text.trim(parts[5]) == "true"
+    }
+    let is_town: bool = std.text.eq_ignore_ascii_case(set.name, "town")
+    set.entries.push(BuildingEntry {
+        description: desc,
+        x,
+        y,
+        map,
+        enabled,
+        show_name,
+        is_town,
+        is_uoam: false,
+    })
+}
+
+pub fn parse_house_line(line: str) -> Option<HouseEntry> {
+    if line.len == 0u64 {
+        return .None
+    }
+    let data: Vec<str> = std.text.split(line, "\t")
+    if data.len() < 7u64 {
+        return .None
+    }
+    .Some(HouseEntry {
+        graphic: parse_graphic(data[0]),
+        x: parse_int_fallback(data[1], 0),
+        y: parse_int_fallback(data[2], 0),
+        w: parse_uint_fallback(data[3], 0u32),
+        h: parse_uint_fallback(data[4], 0u32),
+        map: parse_uint_fallback(data[5], 0u32),
+        description: data[6].clone(),
+    })
+}
+
+pub fn parse_guardline_line(line: str) -> Option<GuardlineEntry> {
+    if line.len == 0u64 {
+        return .None
+    }
+    if line.byte(0u64) == '#' {
+        return .None
+    }
+    let data: Vec<str> = std.text.split(line, "\t")
+    if data.len() < 6u64 {
+        return .None
+    }
+    .Some(GuardlineEntry {
+        x: parse_int_fallback(data[0], 0),
+        y: parse_int_fallback(data[1], 0),
+        w: parse_uint_fallback(data[3], 0u32),
+        h: parse_uint_fallback(data[4], 0u32),
+        map: parse_uint_fallback(data[5], 0u32),
+    })
+}
+
+fn in_smart_list(name: str) -> bool {
+    let smart = ["TOWN", "MOONGATE", "BRIDGE", "DOCKS", "DUNGEON", "EXIT", "GATE", "GRAVEYARD", "LANDMARK", "OTHER", "POINT", "SHRINE", "STAIRS", "TELEPORT", "TERRAIN", "TREASURE"]
+    for s in smart {
+        if name == s {
+            return true
+        }
+    }
+    false
+}
+
+/// Reads UTF-8 text and strips a leading byte-order mark and CRLF line endings.
+pub fn read_text_clean(path: str) -> Option<str> needs { std.sys.Fs } {
+    let t: Option<str> = try { .Some(std.sys.Fs.read_text(path)?) } catch { err => .None }
+    if t is .Some(text) {
+        let out: str = normalize_text(text)
+        return .Some(out)
+    }
+    .None
+}
+
+pub fn normalize_text(text: str) -> str {
+    let start: u64 = if text.len >= 3u64 && text.byte(0u64) == 239u8 && text.byte(1u64) == 187u8 && text.byte(2u64) == 191u8 { 3u64 } else { 0u64 }
+    if start == 0u64 {
+        // Still make the owned copy explicit; callers sometimes keep the source alive.
+        return text.clone()
+    }
+    text[start..text.len].clone()
+}
+
+fn text_line_view(line: str) -> str {
+    if line.len > 0u64 && line.byte(line.len - 1u64) == '\r' {
+        return line[0u64..line.len - 1u64].clone()
+    }
+    line.clone()
+}
+
+fn read_lines(path: str) -> Option<Vec<str>> needs { std.sys.Fs } {
+    if read_text_clean(path) is .Some(text) {
+        let out: Vec<str> = []
+        for raw in std.text.split(text, "\n") {
+            out.push(text_line_view(raw))
+        }
+        return .Some(out)
+    }
+    .None
+}
+
+fn file_stem(name: str) -> str {
+    let ext_opt: Option<str> = try { .Some(std.path.extension(name)?) } catch { err => .None }
+    if ext_opt is .Some(ext) {
+        let n: u64 = name.len - ext.len
+        if n > 0u64 && name.byte(n - 1u64) == '.' {
+            return name[0u64..n - 1u64].clone()
+        }
+    }
+    name.clone()
+}
+
+fn ends_with_txt(name: str) -> bool {
+    name.len >= 4u64 && std.text.eq_ignore_ascii_case(name[name.len - 4u64..name.len], ".txt")
+}
+
+fn ends_with_png(name: str) -> bool {
+    name.len >= 4u64 && std.text.eq_ignore_ascii_case(name[name.len - 4u64..name.len], ".png")
+}
+
+fn ends_with_map(name: str) -> bool {
+    name.len >= 4u64 && std.text.eq_ignore_ascii_case(name[name.len - 4u64..name.len], ".map")
+}
+
+fn path_join(base: str, child: str) -> str {
+    std.path.join(base, child)
+}
+
+pub fn load_definitions(mut a: App) needs { std.sys.Fs } {
+    a.build_sets.clear()
+    a.houses.clear()
+    a.guardlines.clear()
+
+    let defs_dir: str = path_join(a.base_dir, "Definitions")
+    let icons_dir: str = path_join(a.base_dir, "Icon")
+    let has_defs: bool = try { std.sys.Fs.exists(defs_dir)? } catch { err => false }
+    if !has_defs {
+        a.add_log("Definitions folder not found at ${defs_dir}", 0xFFE080u32)
+        return
+    }
+
+    let def_entries: Vec<std.sys.DirEntry> = try { std.sys.Fs.list(defs_dir)? } catch { err => [] }
+    let icon_entries: Vec<std.sys.DirEntry> = try { std.sys.Fs.list(icons_dir)? } catch { err => [] }
+
+    for de in def_entries {
+        let name: str = de.name
+        if !ends_with_txt(name) || name == "GUARDLINES.txt" || name == "HOUSES.txt" {
+            continue
+        }
+        let stem: str = file_stem(name)
+        // Find the first icon whose file name contains the definition stem.
+        let icon_name: Option<str> = .None
+        for ie in icon_entries {
+            if ends_with_png(ie.name) && ie.name.contains(stem) {
+                icon_name = .Some(ie.name.clone())
+                break
+            }
+        }
+        if icon_name is .None {
+            continue
+        }
+        if icon_name is .Some(icon_file) {
+            let set = BuildSet { name: stem, smart: !in_smart_list(stem), enabled: true }
+            let bytes: Option<Vec<u8>> = try { .Some(std.sys.Fs.read(path_join(icons_dir, icon_file))?) } catch { err => .None }
+            if bytes is .Some(icon_bytes) {
+                let decoded: Vec<u8> = []
+                let dims = decode_image_rgba(icon_bytes.view_of(), mut decoded)
+                if dims is .Some((iw, ih)) {
+                    set.icon_w = iw
+                    set.icon_h = ih
+                    set.icon_rgba = move decoded
+                }
+            }
+            if read_lines(path_join(defs_dir, name)) is .Some(lines) {
+                for line in lines {
+                    apply_definition_line(mut set, line)
+                }
+            }
+            a.build_sets.push(set)
+        }
+    }
+
+    // Move TOWN to the end so it renders last (on top of other markers).
+    let town_ix: i64 = -1i64
+    let i: u64 = 0u64
+    while i < a.build_sets.len() {
+        if std.text.eq_ignore_ascii_case(a.build_sets[i].name, "town") {
+            town_ix = i.to_i64()
+            break
+        }
+        i += 1u64
+    }
+    if town_ix >= 0i64 {
+        let ix = town_ix.to_u64()
+        if ix != a.build_sets.len() - 1u64 {
+            let moved = a.build_sets.try_remove(ix)
+            if moved is .Some(set) {
+                a.build_sets.push(set)
+            }
+        }
+    }
+
+    if read_lines(path_join(defs_dir, "HOUSES.txt")) is .Some(hlines) {
+        for line in hlines {
+            if parse_house_line(line) is .Some(h) {
+                a.houses.push(h)
+            }
+        }
+    }
+    if read_lines(path_join(defs_dir, "GUARDLINES.txt")) is .Some(glines) {
+        for line in glines {
+            if parse_guardline_line(line) is .Some(g) {
+                a.guardlines.push(g)
+            }
+        }
+    }
+
+    // UOAM `.map` files.
+    for de in def_entries {
+        let name: str = de.name
+        if !ends_with_map(name) {
+            continue
+        }
+        if read_lines(path_join(defs_dir, name)) is .Some(lines) {
+            for line in lines {
+                if parse_uoam_line(line) is .Some(u) {
+                    apply_uoam_entry(mut a, u)
+                }
+            }
+        }
+    }
+}
+
+fn apply_uoam_entry(mut a: App, u: UoamLine) {
+    let kind: str = u.kind.clone()
+    if kind == "Minax's Fortress" || kind == "point of interest" {
+        kind = "POINT"
+    } else if kind == "marble patio" {
+        kind = "MARPATIO"
+    } else if kind == "theater" {
+        kind = "THEATRE"
+    } else if kind == "teleporter" {
+        kind = "TELEPORT"
+    }
+    // Deduplicate by coordinates across all existing sets.
+    let i: u64 = 0u64
+    while i < a.build_sets.len() {
+        let j: u64 = 0u64
+        while j < a.build_sets[i].entries.len() {
+            if a.build_sets[i].entries[j].x == u.x && a.build_sets[i].entries[j].y == u.y {
+                return
+            }
+            j += 1u64
+        }
+        i += 1u64
+    }
+    let lowered: str = std.text.lower(kind)
+    let needle: str = std.text.replace(lowered, " ", "")
+    let s: u64 = 0u64
+    while s < a.build_sets.len() {
+        let set_name: str = std.text.lower(a.build_sets[s].name)
+        if set_name.contains(needle) {
+            let is_town: bool = std.text.eq_ignore_ascii_case(a.build_sets[s].name, "town")
+            a.build_sets[s].entries.push(BuildingEntry {
+                description: u.desc.clone(),
+                x: u.x,
+                y: u.y,
+                map: u.map,
+                enabled: true,
+                show_name: false,
+                is_town,
+                is_uoam: true,
+            })
+            return
+        }
+        s += 1u64
+    }
+}
+
+/// Writes definitions, houses and UOAM entries back to disk like `FilesManager.Save`.
+pub fn save_definitions(a: App) needs { std.sys.Fs } {
+    let defs_dir: str = path_join(a.base_dir, "Definitions")
+    let exists: bool = try { std.sys.Fs.exists(defs_dir)? } catch { err => false }
+    if !exists {
+        try { std.sys.Fs.make_dir_all(defs_dir)? } catch { err => return }
+    }
+    for set in a.build_sets {
+        let out: str = std.text.with_capacity(1024u64)
+        for entry in set.entries {
+            if entry.is_uoam {
+                continue
+            }
+            out.push(if entry.enabled { "+" } else { "-" })
+            out.push("\t")
+            out.push(entry.description)
+            out.push("\t")
+            out.push_i64(entry.x.to_i64())
+            out.push("\t")
+            out.push_i64(entry.y.to_i64())
+            out.push("\t")
+            out.push_u64(entry.map.to_u64())
+            out.push("\t")
+            out.push(if entry.show_name { "true" } else { "false" })
+            out.push("\n")
+        }
+        let path: str = path_join(defs_dir, "${set.name}.txt")
+        try { std.sys.Fs.write_atomic(path, out)? } catch { err => () }
+    }
+    let hout: str = std.text.with_capacity(512u64)
+    for house in a.houses {
+        hout.push(hex_u32_upper(house.graphic))
+        hout.push("\t")
+        hout.push_i64(house.x.to_i64())
+        hout.push("\t")
+        hout.push_i64(house.y.to_i64())
+        hout.push("\t")
+        hout.push_u64(house.w.to_u64())
+        hout.push("\t")
+        hout.push_u64(house.h.to_u64())
+        hout.push("\t")
+        hout.push_u64(house.map.to_u64())
+        hout.push("\t")
+        hout.push(house.description)
+        hout.push("\n")
+    }
+    try { std.sys.Fs.write_atomic(path_join(defs_dir, "HOUSES.txt"), hout)? } catch { err => () }
+}
+
+fn hex_u32_upper(v: u32) -> str {
+    let digits = "0123456789ABCDEF"
+    let out: str = std.text.with_capacity(8u64)
+    let shifted: u32 = v
+    let started = false
+    let i: u32 = 8u32
+    while i > 0u32 {
+        i -= 1u32
+        let nib: u32 = (shifted >> (i * 4u32)) & 15u32
+        if nib != 0u32 || started || i == 0u32 {
+            started = true
+            out.push_byte(digits.byte(nib.to_u64()))
+        }
+    }
+    out
+}
+
+// ------------------------------------------------------------------ tests
+
+test "definition line parsing matches FilesManager" {
+    let set = BuildSet { name: "TOWN", smart: false }
+    apply_definition_line(mut set, "+\tWind\t5252\t104\t7\tfalse")
+    apply_definition_line(mut set, "-\tMoon\t10\t20\t0\ttrue\r")
+    assert set.entries.len() == 2u64
+    assert set.entries[0].description == "Wind"
+    assert set.entries[0].x == 5252 && set.entries[0].y == 104 && set.entries[0].map == 7u32
+    assert set.entries[0].enabled && !set.entries[0].show_name && set.entries[0].is_town
+    assert !set.entries[1].enabled && set.entries[1].show_name
+}
+
+test "house and guardline parsing" {
+    let h = parse_house_line("1A2B\t100\t200\t10\t12\t1\tMy House")
+    assert h is .Some(_)
+    if h is .Some(house) {
+        assert house.graphic == 0x1A2Bu32
+        assert house.x == 100 && house.y == 200 && house.w == 10 && house.h == 12 && house.map == 1
+        assert house.description == "My House"
+    }
+    let h2 = parse_house_line("100\t1\t2\t3\t4\t0\thello")
+    if h2 is .Some(house2) {
+        assert house2.graphic == 100u32
+    } else {
+        assert false
+    }
+    assert parse_guardline_line("#comment") is .None
+    let g = parse_guardline_line("6911\t255\t0\t257\t257\t1")
+    assert g is .Some(_)
+    if g is .Some(gl) {
+        assert gl.x == 6911 && gl.y == 255 && gl.w == 257 && gl.h == 257 && gl.map == 1
+    }
+}
+
+test "UOAM line parser handles aliases and coordinates" {
+    let u = parse_uoam_line("+point of interest: 1234 5678 0 A place")
+    assert u is .Some(_)
+    if u is .Some(v) {
+        assert v.kind == "point of interest"
+        assert v.x == 1234 && v.y == 5678 && v.map == 0u32
+        assert v.desc == "A place"
+    }
+    assert parse_uoam_line("garbage") is .None
+    assert parse_uoam_line("-teleporter: 5 6 1 Gate: east") is .Some(_)
+    if parse_uoam_line("-teleporter: 5 6 1 Gate: east") is .Some(v2) {
+        assert v2.desc == "Gate: east"
+    }
+}
+
+test "normalize text keeps plain strings" {
+    let n = normalize_text("hello")
+    assert n == "hello"
+}

@@ -1,0 +1,38 @@
+/// Thin wrappers around the Blood `image` package for PNG decode/encode.
+namespace em
+
+/// Decodes any image format supported by `image` into straight RGBA8, replacing `out`.
+pub fn decode_image_rgba(bytes: [u8], mut out: Vec<u8>) -> Option<(u32, u32)> {
+    out.clear()
+    try {
+        let h = image.decode_into(bytes, image.Caps.default(), mut out)?
+        .Some((h.w, h.h))
+    } catch {
+        err => .None,
+    }
+}
+
+/// Encodes tightly packed RGBA8 pixels as a PNG.
+pub fn encode_png_rgba(w: u32, h: u32, move pixels: Vec<u8>) -> Option<Vec<u8>> {
+    let img = image.Image { w: w, h: h, pixels: move pixels }
+    try {
+        let bytes = image.png_encode(img)?
+        .Some(bytes)
+    } catch {
+        err => .None,
+    }
+}
+
+test "encode and decode a 2x1 RGBA image roundtrip" {
+    let px: Vec<u8> = [255u8, 0u8, 0u8, 255u8, 0u8, 128u8, 255u8, 255u8]
+    let png = encode_png_rgba(2u32, 1u32, move px)
+    assert png is .Some(_)
+    if png is .Some(bytes) {
+        let out: Vec<u8> = []
+        let dims = decode_image_rgba(bytes.view_of(), mut out)
+        assert dims is .Some((2u32, 1u32))
+        assert out.len() == 8u64
+        assert out[0u64] == 255u8 && out[1u64] == 0u8 && out[2u64] == 0u8 && out[3u64] == 255u8
+        assert out[4u64] == 0u8 && out[5u64] == 128u8 && out[6u64] == 255u8 && out[7u64] == 255u8
+    }
+}
